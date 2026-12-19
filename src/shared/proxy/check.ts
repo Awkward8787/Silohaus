@@ -38,7 +38,7 @@ export function classifyProxyError(error: unknown): { reason: FailureReason; det
 
 export function parseGeo(body: string): Omit<
   CheckResult,
-  'ok' | 'checkedAt' | 'latencyMs' | 'protocol' | 'failureReason' | 'failureDetail' | 'matchesDirect' | 'endpoint'
+  'ok' | 'checkedAt' | 'latencyMs' | 'protocol' | 'failureReason' | 'failureDetail' | 'matchesDirect' | 'endpoint' | 'dns'
 > | null {
   let data: Record<string, unknown>
   try {
@@ -168,7 +168,8 @@ function blank(protocol: ProxyProtocol, checkedAt: number): CheckResult {
     failureReason: null,
     failureDetail: null,
     matchesDirect: null,
-    endpoint: null
+    endpoint: null,
+    dns: null
   }
 }
 

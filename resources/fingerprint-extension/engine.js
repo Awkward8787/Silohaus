@@ -251,17 +251,18 @@
     add({ id: 'ua', title: 'User agent', status: readings.userAgent === expected.userAgent ? 'pass' : 'fail', required: true, detail: readings.userAgent || 'Missing' })
     add({ id: 'hints', title: 'Client hints', status: readings.platform === expected.platform ? 'pass' : 'fail', required: true, detail: readings.platform || 'Missing platform' })
     add({ id: 'webgl', title: 'WebGL', status: readings.webglRenderer === expected.webglRenderer ? 'pass' : 'fail', required: true, detail: readings.webglRenderer || 'Missing renderer' })
+    var dns = judgeDnsLeak(readings.dns || null, expected)
     add({
       id: 'dns',
       title: 'DNS resolver',
-      status: 'not_run',
-      required: false,
-      detail: 'Page loads use the proxy for hostnames. v1 does not include a resolver-identity beacon, so this row is not a pass.'
+      status: dns.verdict === 'leak' ? 'fail' : dns.verdict === 'pass' ? 'pass' : dns.verdict === 'warning' ? 'warning' : 'unreachable',
+      required: Boolean(expected.proxy),
+      detail: dns.detail
     })
     var required = checks.filter(function (check) { return check.required })
     var verdict = 'pass'
     if (required.some(function (check) { return check.status === 'fail' })) verdict = 'fail'
-    else if (required.some(function (check) { return check.status === 'not_run' })) verdict = 'incomplete'
+    else if (required.some(function (check) { return check.status === 'not_run' || check.status === 'unreachable' })) verdict = 'incomplete'
     return { verdict: verdict, checks: checks }
   }
 
@@ -280,7 +281,7 @@
       heading.textContent = check.title
       var state = doc.createElement('p')
       state.className = 'state'
-      state.textContent = check.status === 'pass' ? 'Pass' : check.status === 'fail' ? 'Fail' : check.status === 'not_run' ? 'Not run' : 'Info'
+      state.textContent = check.status === 'pass' ? 'Pass' : check.status === 'fail' ? 'Fail' : check.status === 'warning' ? 'Warning' : check.status === 'unreachable' ? 'Unreachable' : check.status === 'not_run' ? 'Not run' : 'Info'
       var detail = doc.createElement('p')
       detail.textContent = check.detail
       row.appendChild(heading)
@@ -290,5 +291,38 @@
     })
   }
 
-  root.Silohaus = { applyFingerprint: applyFingerprint, evaluateAudit: evaluateAudit, renderAudit: renderAudit, rewriteCandidate: rewriteCandidate }
+  function normalizeCountry(value) {
+    if (!value) return ''
+    var text = String(value).trim().toLowerCase()
+    var names = { us: 'us', usa: 'us', 'united states': 'us', de: 'de', germany: 'de', gb: 'gb', uk: 'gb', 'united kingdom': 'gb', fr: 'fr', france: 'fr', jp: 'jp', japan: 'jp', nl: 'nl', netherlands: 'nl', ca: 'ca', canada: 'ca', au: 'au', australia: 'au', sg: 'sg', singapore: 'sg', cn: 'cn', china: 'cn' }
+    if (names[text]) return names[text]
+    var first = text.split(/[\s,/-]/)[0] || ''
+    return names[first] || first
+  }
+
+  function judgeDnsLeak(reading, expected) {
+    if (!reading || reading.error || !reading.resolverIp) {
+      return {
+        verdict: 'unreachable',
+        detail: (reading && reading.error) || 'The DNS leak endpoint did not return a resolver. This is not a pass.'
+      }
+    }
+    if (expected.directIp && reading.resolverIp === expected.directIp) {
+      return { verdict: 'leak', detail: 'Resolver ' + reading.resolverIp + ' is this computer’s direct IP.' }
+    }
+    if (expected.exitIp && reading.resolverIp === expected.exitIp) {
+      return { verdict: 'pass', detail: 'Resolver ' + reading.resolverIp + ' matches the proxy exit.' }
+    }
+    var resolverCountry = normalizeCountry(reading.resolverCountry)
+    var exitCountry = normalizeCountry(expected.exitCountry)
+    if (resolverCountry && exitCountry && resolverCountry === exitCountry) {
+      return { verdict: 'pass', detail: 'Resolver ' + reading.resolverIp + ' (' + reading.resolverCountry + ') matches the proxy country.' }
+    }
+    if (resolverCountry && exitCountry) {
+      return { verdict: 'warning', detail: 'Resolver ' + reading.resolverIp + ' is in ' + reading.resolverCountry + ', while the proxy exit is ' + expected.exitCountry + '.' }
+    }
+    return { verdict: 'warning', detail: 'Resolver ' + reading.resolverIp + (reading.resolverAsn ? ' (' + reading.resolverAsn + ')' : '') + '.' }
+  }
+
+  root.Silohaus = { applyFingerprint: applyFingerprint, evaluateAudit: evaluateAudit, renderAudit: renderAudit, rewriteCandidate: rewriteCandidate, judgeDnsLeak: judgeDnsLeak }
 })(globalThis)

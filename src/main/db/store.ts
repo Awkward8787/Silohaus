@@ -502,7 +502,8 @@ export function createStore(db: DatabaseSync, secrets: SecretBox, now: () => num
       failureReason: (row.failure_reason as CheckResult['failureReason']) ?? null,
       failureDetail: (row.failure_detail as string | null) ?? null,
       matchesDirect: row.matches_direct === null || row.matches_direct === undefined ? null : Boolean(row.matches_direct),
-      endpoint: (row.endpoint as string | null) ?? null
+      endpoint: (row.endpoint as string | null) ?? null,
+      dns: null
     }
   }
 

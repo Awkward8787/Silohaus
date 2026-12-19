@@ -1,6 +1,16 @@
+import { fingerprintFlags, HOST_RESOLVER_RULES } from '../fingerprint/engine'
 import type { Fingerprint } from '../types'
 
-const BLOCKED = [/^--enable-automation$/, /^--proxy-server=/, /^--user-data-dir=/, /^--remote-debugging-port=/]
+const BLOCKED = [
+  /^--enable-automation$/,
+  /^--proxy-server=/,
+  /^--user-data-dir=/,
+  /^--remote-debugging-port=/,
+  /^--fingerprint(=|$)/,
+  /^--host-resolver-rules=/,
+  /^--disable-non-proxied-udp$/,
+  /^--disable-spoofing=/
+]
 
 export function sanitizeSwitches(text: string): { flags: string[]; rejected: string[] } {
   const flags: string[] = []
@@ -30,20 +40,23 @@ export function buildLaunchArgs(input: {
   const args = [
     `--user-data-dir=${input.userDataDir}`,
     `--remote-debugging-port=${input.debugPort}`,
-    `--user-agent=${fingerprint.userAgent}`,
-    `--lang=${fingerprint.locale || 'en-US'}`,
+    ...fingerprintFlags(fingerprint, {
+      timezone: fingerprint.timezone,
+      locale: fingerprint.locale || 'en-US',
+      languages: fingerprint.languages.length ? fingerprint.languages : [fingerprint.locale || 'en-US']
+    }),
     `--window-size=${fingerprint.screen.width},${fingerprint.screen.height}`,
-    `--load-extension=${input.extensionDir}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-sync',
     '--hide-crash-restore-bubble',
-    '--disable-blink-features=AutomationControlled',
-    '--proxy-bypass-list=<-loopback>'
+    '--disable-blink-features=AutomationControlled'
   ]
-  if (input.proxyPort !== null) args.push(`--proxy-server=http://127.0.0.1:${input.proxyPort}`)
-  if (fingerprint.webrtc === 'disable-udp') {
-    args.push('--force-webrtc-ip-handling-policy=disable_non_proxied_udp')
+  if (input.extensionDir) args.push(`--load-extension=${input.extensionDir}`)
+  if (input.proxyPort !== null) {
+    args.push(`--proxy-server=http://127.0.0.1:${input.proxyPort}`)
+    args.push(`--host-resolver-rules=${HOST_RESOLVER_RULES}`)
+    args.push('--proxy-bypass-list=<-loopback>')
   }
   if (input.headless) args.push('--headless=new')
   if (!input.sandbox) args.push('--no-sandbox')

@@ -19,17 +19,13 @@ Silohaus is free software under the GNU Affero General Public License v3.0. See 
 
 ## v1 fingerprint scope
 
-v1 does not ship a patched browser. It sets launch flags, Chrome DevTools Protocol emulation, and a small extension that runs before page scripts.
+Profiles launch [fingerprint-chromium 148.0.7778.215](https://github.com/adryfish/fingerprint-chromium/releases/tag/148.0.7778.215), a C++-patched Chromium build (BSD-3-Clause). Each profile has a 32-bit seed. Silohaus passes that seed, platform, brand, hardware concurrency, screen size, timezone, language, and the local proxy to the engine. Canvas, WebGL, audio, fonts, and ClientRects are spoofed by the engine unless you turn a surface off, which adds `--disable-spoofing`.
 
-That covers the user agent and client hints, screen and device pixel ratio, timezone, locale, geolocation coordinates (the permission prompt still appears), CPU cores, the memory value Chrome actually exposes (never more than 8), a WebGL vendor and renderer chosen from a list for that OS, WebRTC handling, font checks, and media-device counts. Canvas, audio, and ClientRects noise exist and are off by default.
+With a proxy, Chrome is also started with `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1` so hostnames are not resolved on this computer. WebRTC unproxied UDP is blocked unless you turn that off.
 
-A determined detector can still tell this apart from a custom Chromium build. In particular:
+The check page and the proxy checker query `https://edns.ip-api.com/json` through the proxy, and fall back to bash.ws. A resolver that matches this computer’s direct IP is a leak. A country mismatch is a warning. If the endpoint cannot be reached, the result is unreachable, not a pass.
 
-- `navigator.platform` on Mac profiles is `MacIntel`, including Apple silicon, because that is what Chrome reports. The architecture is in client hints.
-- There is no Android profile. Pretending to be a phone inside desktop Chrome is a poor match.
-- DNS identity is not tested. Hostnames are sent to the proxy (HTTP CONNECT, or SOCKS5 with a remote name). The check page marks DNS as not run instead of passing it.
-- UDP support is not claimed.
-- The profile password locks cookie export in Silohaus. It does not encrypt Chrome’s own profile folder. Proxy passwords and stored cookies are encrypted with the OS keychain when Electron `safeStorage` is available, and with a local AES key file otherwise.
+The engine does not emulate a phone. A profile password locks cookie export in Silohaus. It does not encrypt the Chromium profile folder. Proxy passwords and stored cookies are encrypted with the OS keychain when Electron `safeStorage` is available, and with a local AES key file otherwise. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Develop
 
@@ -47,14 +43,15 @@ npm run lint
 npm run build
 ```
 
-Chrome for Testing 159.0.8154.112 is pinned in `chromium-version.json`. The binary is not in git.
+fingerprint-chromium 148.0.7778.215 is pinned in `chromium-version.json`. The binary is not in git.
 
 ```bash
-node scripts/download-chromium.mjs mac-arm64
 node scripts/download-chromium.mjs win64
+node scripts/download-chromium.mjs linux64
+node scripts/download-chromium.mjs macos
 ```
 
-If that folder is missing, Silohaus uses Google Chrome or Microsoft Edge.
+The macOS package is a DMG and is downloaded on a Mac. If that folder is missing, Silohaus uses the Chromium path in Settings, then Google Chrome or Microsoft Edge.
 
 ## Installers
 
@@ -63,7 +60,7 @@ Installers are unsigned. macOS Gatekeeper asks you to open the app from the Find
 GitHub Actions:
 
 - `.github/workflows/ci.yml` runs lint, typecheck, tests, and the production bundle on every pull request.
-- `.github/workflows/build-installers.yml` runs on a push to `main`, from the Actions tab, and on pull requests. The Mac job uploads `Silohaus-Mac` (arm64 and x64 dmg and zip). The Windows job uploads `Silohaus-Windows` (NSIS exe). Each installer contains only the Chrome build for that architecture.
+- `.github/workflows/build-installers.yml` runs on a push to `main`, from the Actions tab, and on pull requests. The Mac job reads the DMG binary with `file` and uploads `Silohaus-Mac` for that architecture. The Windows job uploads `Silohaus-Windows`.
 
 ```bash
 npm run dist:mac

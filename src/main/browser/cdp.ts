@@ -1,6 +1,4 @@
-import { readFileSync } from 'node:fs'
 import type { CookieRecord, Fingerprint } from '../../shared/types'
-import { pageConfig, type PageConfig } from '../../shared/fingerprint/check-page'
 
 interface CdpMessage {
   id?: number
@@ -48,18 +46,11 @@ export class CdpClient {
   }
 }
 
-export function injectionSource(enginePath: string, config: PageConfig): string {
-  const engine = readFileSync(enginePath, 'utf8')
-  const json = JSON.stringify(config).replace(/</g, '\\u003c')
-  return `globalThis.__SILOHAUS_CONFIG = ${json};\n${engine}\nglobalThis.Silohaus.applyFingerprint(globalThis, globalThis.__SILOHAUS_CONFIG);`
-}
-
 export async function preparePage(input: {
   wsEndpoint: string
   fingerprint: Fingerprint
   proxy: boolean
   exitIp: string | null
-  enginePath: string
   cookies: CookieRecord[]
   urls: string[]
 }): Promise<void> {
@@ -74,37 +65,7 @@ export async function preparePage(input: {
     const attached = (await client.send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string }
     const session = attached.sessionId
     const fp = input.fingerprint
-    const config = pageConfig(fp, { proxy: input.proxy, exitIp: input.exitIp })
     await client.send('Page.enable', {}, session)
-    await client.send('Page.addScriptToEvaluateOnNewDocument', { source: injectionSource(input.enginePath, config) }, session)
-    await client.send(
-      'Emulation.setUserAgentOverride',
-      {
-        userAgent: fp.userAgent,
-        acceptLanguage: fp.languages.join(','),
-        platform: fp.clientHints.platform,
-        userAgentMetadata: {
-          brands: fp.clientHints.brands,
-          fullVersionList: fp.clientHints.fullVersionList,
-          fullVersion: fp.clientHints.fullVersion,
-          platform: fp.clientHints.platform,
-          platformVersion: fp.clientHints.platformVersion,
-          architecture: fp.clientHints.architecture,
-          model: fp.clientHints.model,
-          mobile: fp.clientHints.mobile,
-          bitness: fp.clientHints.bitness,
-          wow64: fp.clientHints.wow64
-        }
-      },
-      session
-    )
-    if (fp.timezone) await client.send('Emulation.setTimezoneOverride', { timezoneId: fp.timezone }, session).catch(() => undefined)
-    await client.send('Emulation.setLocaleOverride', { locale: fp.locale }, session).catch(() => undefined)
-    await client.send(
-      'Emulation.setDeviceMetricsOverride',
-      { width: fp.screen.width, height: fp.screen.height, deviceScaleFactor: fp.screen.scale, mobile: false },
-      session
-    )
     if (fp.geolocationMode !== 'system' && fp.latitude !== null && fp.longitude !== null) {
       await client.send('Emulation.setGeolocationOverride', { latitude: fp.latitude, longitude: fp.longitude, accuracy: 50 }, session)
     }

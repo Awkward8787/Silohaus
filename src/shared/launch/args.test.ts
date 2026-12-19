@@ -17,6 +17,10 @@ describe('launch args', () => {
       startUrl: 'about:blank'
     })
     expect(args).toContain('--proxy-server=http://127.0.0.1:43111')
+    expect(args).toContain('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1')
+    expect(args).toContain(`--fingerprint=${fingerprint.fingerprintSeed}`)
+    expect(args).toContain('--disable-non-proxied-udp')
+    expect(args.some((arg) => arg.startsWith('--user-agent='))).toBe(false)
     expect(args.some((arg) => arg.startsWith('--proxy-server=http://user'))).toBe(false)
     expect(argsLeakSecret(args, 'secret-pass')).toBe(false)
     expect(args).toContain('--disable-gpu')
@@ -24,9 +28,10 @@ describe('launch args', () => {
     expect(sanitizeSwitches('--enable-automation --foo').rejected).toContain('--enable-automation')
   })
 
-  it('adds the WebRTC policy only when unproxied UDP is disabled', () => {
+  it('omits the DNS lock and UDP block when there is no proxy and WebRTC is real', () => {
     const fingerprint = generateFingerprint({ os: 'macos-arm', seed: 'rtc' })
-    fingerprint.webrtc = 'disable-udp'
+    fingerprint.webrtc = 'real'
+    fingerprint.blockUnproxiedUdp = false
     const args = buildLaunchArgs({
       userDataDir: '/tmp/profile',
       fingerprint,
@@ -38,7 +43,8 @@ describe('launch args', () => {
       sandbox: false,
       startUrl: 'about:blank'
     })
-    expect(args).toContain('--force-webrtc-ip-handling-policy=disable_non_proxied_udp')
+    expect(args).not.toContain('--disable-non-proxied-udp')
+    expect(args).not.toContain('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1')
     expect(args).toContain('--headless=new')
     expect(args).toContain('--no-sandbox')
     expect(args.some((arg) => arg.startsWith('--proxy-server='))).toBe(false)

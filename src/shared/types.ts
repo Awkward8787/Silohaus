@@ -1,6 +1,7 @@
 export type OsKind = 'windows' | 'macos-intel' | 'macos-arm'
 export type ProxyProtocol = 'http' | 'https' | 'socks4' | 'socks5'
 export type WebRtcPolicy = 'ip' | 'real' | 'disable-udp'
+export type EngineBrand = 'Chrome' | 'Edge' | 'Opera' | 'Vivaldi'
 export type GeoMode = 'ip' | 'system' | 'manual'
 export type GuardMode = 'block' | 'warn'
 export type ProxyRequirement = 'inherit' | 'on' | 'off'
@@ -46,6 +47,15 @@ export interface Fingerprint {
   os: OsKind
   osVersion: string
   seed: string
+  fingerprintSeed: number
+  brand: EngineBrand
+  brandVersion: string
+  spoofCanvas: boolean
+  spoofAudio: boolean
+  spoofGpu: boolean
+  spoofFonts: boolean
+  spoofClientRects: boolean
+  blockUnproxiedUdp: boolean
   userAgent: string
   chromeVersion: string
   clientHints: ClientHints
@@ -109,6 +119,18 @@ export interface StorageToggles {
   serviceWorkers: boolean
 }
 
+export type DnsVerdict = 'pass' | 'warning' | 'leak' | 'unreachable'
+
+export interface DnsLeakResult {
+  verdict: DnsVerdict
+  resolverIp: string | null
+  resolverCountry: string | null
+  resolverAsn: string | null
+  endpoint: string | null
+  detail: string
+  error: string | null
+}
+
 export interface CheckResult {
   ok: boolean
   checkedAt: number
@@ -118,6 +140,7 @@ export interface CheckResult {
   city: string | null
   isp: string | null
   asn: string | null
+  dns: DnsLeakResult | null
   timezone: string | null
   latitude: number | null
   longitude: number | null

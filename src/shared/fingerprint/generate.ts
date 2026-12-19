@@ -1,5 +1,6 @@
 import versionFile from '../../../chromium-version.json'
 import type { ClientHints, Fingerprint, OsKind } from '../types'
+import { fingerprintSeedFrom } from './engine'
 import { CORES, FONTS, OS_VERSIONS, RAM_GB, SCREENS, WEBGL, chromeDeviceMemory } from './catalog'
 
 export const CHROME_FULL_VERSION = versionFile.version
@@ -100,6 +101,15 @@ export function generateFingerprint(input: {
     os: input.os,
     osVersion: version.id,
     seed,
+    fingerprintSeed: fingerprintSeedFrom(seed),
+    brand: 'Chrome',
+    brandVersion: versionFile.version,
+    spoofCanvas: true,
+    spoofAudio: true,
+    spoofGpu: true,
+    spoofFonts: true,
+    spoofClientRects: true,
+    blockUnproxiedUdp: true,
     userAgent: userAgentFor(input.os, chromeVersion),
     chromeVersion,
     clientHints: {

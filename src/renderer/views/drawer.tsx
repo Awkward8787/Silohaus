@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ProfileDetail, ProfileDraft, Snapshot } from '../../shared/bridge'
 import { CORES, OS_VERSIONS, RAM_GB, SCREENS, WEBGL, chromeDeviceMemory } from '../../shared/fingerprint/catalog'
+import { newFingerprintSeed } from '../../shared/fingerprint/engine'
 import { generateFingerprint } from '../../shared/fingerprint/generate'
 import type { Fingerprint, OsKind } from '../../shared/types'
 import { backend } from '../api'
@@ -146,9 +147,23 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
                   </select>
                 </label>
               </div>
-              {profileId ? <p className="help">The operating system stays fixed after the profile is created.</p> : null}
-              <button className="btn-quiet" type="button" onClick={() => patch({ fingerprint: { ...generateFingerprint({ os: fp.os, osVersion: fp.osVersion }), timezoneMode: fp.timezoneMode, localeMode: fp.localeMode, geolocationMode: fp.geolocationMode, webrtc: fp.webrtc, canvasNoise: fp.canvasNoise, audioNoise: fp.audioNoise, clientRectsNoise: fp.clientRectsNoise } })}>Regenerate fingerprint</button>
-              <label className="field"><span>User agent</span><textarea rows={3} readOnly value={fp.userAgent} /></label>
+              {profileId ? <p className="help">The operating system stays fixed after the profile is created. fingerprint-chromium 148.0.7778.215 applies the seed in the browser itself.</p> : <p className="help">fingerprint-chromium 148.0.7778.215 applies this seed in the browser itself.</p>}
+              <label className="field"><span>Engine seed</span><input readOnly value={String(fp.fingerprintSeed || '')} /></label>
+              <div className="actions">
+                <button className="btn-quiet" type="button" onClick={() => patchFp({ fingerprintSeed: newFingerprintSeed() })}>New seed</button>
+                <button className="btn-quiet" type="button" onClick={() => patch({ fingerprint: { ...generateFingerprint({ os: fp.os, osVersion: fp.osVersion }), timezoneMode: fp.timezoneMode, localeMode: fp.localeMode, geolocationMode: fp.geolocationMode, webrtc: fp.webrtc, blockUnproxiedUdp: fp.blockUnproxiedUdp, spoofCanvas: fp.spoofCanvas, spoofAudio: fp.spoofAudio, spoofGpu: fp.spoofGpu, spoofFonts: fp.spoofFonts, spoofClientRects: fp.spoofClientRects, brand: fp.brand, brandVersion: fp.brandVersion } })}>Regenerate fingerprint</button>
+              </div>
+              <div className="row2">
+                <label className="field"><span>Brand</span>
+                  <select value={fp.brand || 'Chrome'} onChange={(event) => patchFp({ brand: event.target.value as Fingerprint['brand'] })}>
+                    <option>Chrome</option>
+                    <option>Edge</option>
+                    <option>Opera</option>
+                    <option>Vivaldi</option>
+                  </select>
+                </label>
+                <label className="field"><span>Brand version</span><input value={fp.brandVersion || ''} onChange={(event) => patchFp({ brandVersion: event.target.value })} /></label>
+              </div>
               <label className="field"><span>Screen</span>
                 <select value={fp.screen.id} onChange={(event) => patchFp({ screen: SCREENS[fp.os].find((item) => item.id === event.target.value) ?? fp.screen })}>
                   {SCREENS[fp.os].map((item) => <option key={item.id} value={item.id}>{item.width}×{item.height} @{item.scale}</option>)}
@@ -165,7 +180,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
                   <select value={fp.ramGb} onChange={(event) => patchFp({ ramGb: Number(event.target.value) })}>
                     {RAM_GB[fp.os].map((count) => <option key={count} value={count}>{count} GB</option>)}
                   </select>
-                  <p className="help">Chrome reports at most 8 through navigator.deviceMemory. This profile will report {chromeDeviceMemory(fp.ramGb)}.</p>
+                  <p className="help">The engine reports hardware concurrency from this value. It also picks device memory from the seed.</p>
                 </label>
               </div>
               <label className="field"><span>WebGL renderer</span>
@@ -176,9 +191,13 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
                   {WEBGL[fp.os].map((item) => <option key={item.renderer} value={item.renderer}>{item.renderer}</option>)}
                 </select>
               </label>
-              <label className="checkline"><input type="checkbox" checked={fp.canvasNoise} onChange={(event) => patchFp({ canvasNoise: event.target.checked })} /><span>Canvas noise. Off by default. Noise can itself stand out.</span></label>
-              <label className="checkline"><input type="checkbox" checked={fp.audioNoise} onChange={(event) => patchFp({ audioNoise: event.target.checked })} /><span>Audio noise</span></label>
-              <label className="checkline"><input type="checkbox" checked={fp.clientRectsNoise} onChange={(event) => patchFp({ clientRectsNoise: event.target.checked })} /><span>ClientRects noise</span></label>
+              <label className="checkline"><input type="checkbox" checked={fp.spoofCanvas !== false} onChange={(event) => patchFp({ spoofCanvas: event.target.checked })} /><span>Spoof canvas</span></label>
+              <label className="checkline"><input type="checkbox" checked={fp.spoofGpu !== false} onChange={(event) => patchFp({ spoofGpu: event.target.checked })} /><span>Spoof WebGL and GPU</span></label>
+              <label className="checkline"><input type="checkbox" checked={fp.spoofAudio !== false} onChange={(event) => patchFp({ spoofAudio: event.target.checked })} /><span>Spoof audio</span></label>
+              <label className="checkline"><input type="checkbox" checked={fp.spoofFonts !== false} onChange={(event) => patchFp({ spoofFonts: event.target.checked })} /><span>Spoof fonts</span></label>
+              <label className="checkline"><input type="checkbox" checked={fp.spoofClientRects !== false} onChange={(event) => patchFp({ spoofClientRects: event.target.checked })} /><span>Spoof ClientRects</span></label>
+              <label className="checkline"><input type="checkbox" checked={fp.blockUnproxiedUdp !== false} onChange={(event) => patchFp({ blockUnproxiedUdp: event.target.checked, webrtc: event.target.checked ? 'disable-udp' : 'real' })} /><span>Block unproxied UDP so WebRTC cannot use this computer’s real IP</span></label>
+              <p className="help">Unchecked surfaces are passed as --disable-spoofing and report the real value.</p>
               <p className="help">Fonts follow the {fp.os} set ({fp.fonts.length} families). Media devices: {fp.videoIn} camera, {fp.audioIn} microphone, {fp.audioOut} speaker.</p>
               <div className="row2">
                 <label className="field"><span>Cameras</span><input type="number" min={0} max={5} value={fp.videoIn} onChange={(event) => patchFp({ videoIn: Number(event.target.value) })} /></label>

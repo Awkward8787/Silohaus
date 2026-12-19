@@ -101,7 +101,7 @@ describe('fingerprint engine', () => {
       config.expected
     )
     expect(result.verdict).toBe('fail')
-    expect(result.checks.find((check) => check.id === 'dns')?.status).toBe('not_run')
+    expect(result.checks.find((check) => check.id === 'dns')?.status).toBe('unreachable')
     config.userAgent = '<script>'
     const html = renderCheckPage(config, '/* engine */', '/* check */')
     expect(html).toContain('\\u003cscript>')

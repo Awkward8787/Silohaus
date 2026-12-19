@@ -1,3 +1,4 @@
+import { blocksUnproxiedUdp, engineSeed, FINGERPRINT_ENGINE_LABEL, HOST_RESOLVER_RULES } from './engine'
 import type { Fingerprint } from '../types'
 
 export interface PageConfig {
@@ -22,15 +23,21 @@ export interface PageConfig {
   expected: {
     proxy: boolean
     exitIp: string | null
+    exitCountry: string | null
+    directIp: string | null
     timezone: string | null
     userAgent: string
     platform: string
     webglRenderer: string
     webrtc: Fingerprint['webrtc']
   }
+  engineLabel: string
+  fingerprintSeed: number
+  blockUnproxiedUdp: boolean
+  hostResolverRules: string
 }
 
-export function pageConfig(fp: Fingerprint, expected: { proxy: boolean; exitIp: string | null }): PageConfig {
+export function pageConfig(fp: Fingerprint, expected: { proxy: boolean; exitIp: string | null; exitCountry?: string | null }): PageConfig {
   const taskbar = fp.os === 'windows' ? 40 : 32
   return {
     seed: fp.seed,
@@ -60,13 +67,23 @@ export function pageConfig(fp: Fingerprint, expected: { proxy: boolean; exitIp: 
     expected: {
       proxy: expected.proxy,
       exitIp: expected.exitIp,
+      exitCountry: expected.exitCountry ?? null,
+      directIp: null,
       timezone: fp.timezone || null,
       userAgent: fp.userAgent,
       platform: fp.clientHints.platform,
       webglRenderer: fp.webglRenderer,
       webrtc: fp.webrtc
-    }
+    },
+    engineLabel: FINGERPRINT_ENGINE_LABEL,
+    fingerprintSeed: engineSeed(fp),
+    blockUnproxiedUdp: blocksUnproxiedUdp(fp),
+    hostResolverRules: expected.proxy ? HOST_RESOLVER_RULES : ''
   }
+}
+
+function escapeHtml(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
 export function renderCheckPage(config: PageConfig, engineSource: string, checkSource: string): string {
@@ -91,13 +108,13 @@ export function renderCheckPage(config: PageConfig, engineSource: string, checkS
     h2 { font-size: 15px; margin: 0; }
     p { margin: 4px 0 0; }
     .state { font-weight: 600; }
-    .pass .state { color: var(--ok); } .fail .state { color: var(--bad); } .not_run .state, .info .state { color: var(--muted); }
+    .pass .state { color: var(--ok); } .fail .state { color: var(--bad); } .warning .state { color: var(--warn); } .unreachable .state, .not_run .state, .info .state { color: var(--muted); }
   </style>
 </head>
 <body>
   <main>
     <h1>Proxy and fingerprint</h1>
-    <p class="lede">These readings come from this browser window. They show what a site can see.</p>
+    <p class="lede">These readings come from this browser window. Engine ${escapeHtml(config.engineLabel)}. Seed ${config.fingerprintSeed}. Unproxied UDP ${config.blockUnproxiedUdp ? 'blocked' : 'allowed'}. ${config.hostResolverRules ? `DNS host rules: ${escapeHtml(config.hostResolverRules)}.` : 'No proxy host-rule lock on this window.'}</p>
     <section id="summary" class="summary incomplete">Checking this window…</section>
     <section id="checks"></section>
   </main>

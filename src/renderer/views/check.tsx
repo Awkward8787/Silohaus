@@ -3,6 +3,13 @@ import type { Snapshot } from '../../shared/bridge'
 import type { CheckResult } from '../../shared/types'
 import { backend } from '../api'
 
+function DnsBadge({ dns }: { dns: CheckResult['dns'] }) {
+  if (!dns) return <span className="status"><i className="dot" />Not checked</span>
+  const kind = dns.verdict === 'pass' ? 'verified' : dns.verdict === 'leak' ? 'failed' : dns.verdict === 'warning' ? 'stale' : 'unchecked'
+  const word = dns.verdict === 'pass' ? 'Pass' : dns.verdict === 'leak' ? 'Leak' : dns.verdict === 'warning' ? 'Warning' : 'Unreachable'
+  return <span className="status"><i className={`dot ${kind}`} />{word} {dns.resolverIp ?? ''} {dns.resolverCountry ?? ''} {dns.resolverAsn ?? ''}<span className="sub">{dns.detail}</span></span>
+}
+
 export function CheckView({ snap, onError }: { snap: Snapshot; onError: (message: string | null) => void }) {
   const [text, setText] = useState('')
   const [compare, setCompare] = useState(snap.settings.compareDirectIp)
@@ -29,7 +36,7 @@ export function CheckView({ snap, onError }: { snap: Snapshot; onError: (message
       <header className="top">
         <div>
           <h1>Check</h1>
-          <p className="counts">Looks up the exit IP through each proxy. Up to the saved proxies, plus anything you paste. Timeout {snap.settings.checkTimeoutMs / 1000}s.</p>
+          <p className="counts">Exit IP and a live DNS resolver check through each proxy. Engine fingerprint-chromium 148.0.7778.215. Timeout {snap.settings.checkTimeoutMs / 1000}s.</p>
         </div>
         <button className="btn" type="button" onClick={() => void run()}>Run check</button>
       </header>
@@ -41,7 +48,7 @@ export function CheckView({ snap, onError }: { snap: Snapshot; onError: (message
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Result</th><th>Proxy</th><th>Exit IP</th><th>Place</th><th>ISP</th><th>Timezone</th><th>Latency</th><th>Detail</th></tr></thead>
+          <thead><tr><th>Result</th><th>Proxy</th><th>Exit IP</th><th>Place</th><th>ISP</th><th>Timezone</th><th>Latency</th><th>Detail</th><th>DNS</th></tr></thead>
           <tbody>
             {results.map((item) => (
               <tr key={item.label}>
@@ -53,6 +60,7 @@ export function CheckView({ snap, onError }: { snap: Snapshot; onError: (message
                 <td>{item.result.timezone ?? '—'}</td>
                 <td>{item.result.latencyMs !== null ? `${item.result.latencyMs} ms` : '—'}</td>
                 <td>{item.result.failureDetail ?? item.result.protocol}</td>
+                <td><DnsBadge dns={item.result.dns} /></td>
               </tr>
             ))}
           </tbody>

@@ -1,9 +1,2 @@
-(function () {
-  try {
-    if (globalThis.Silohaus && globalThis.__SILOHAUS_CONFIG) {
-      globalThis.Silohaus.applyFingerprint(globalThis, globalThis.__SILOHAUS_CONFIG)
-    }
-  } catch {
-    /* A fingerprint error must not break the page. */
-  }
-})()
+/* The C++ fingerprint-chromium engine owns spoofing. This file stays so older
+   staged copies do not throw if Chrome still loads them. */

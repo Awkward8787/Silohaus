@@ -17,19 +17,23 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - name: Package macOS arm64
+      - name: Package the Mac build that matches fingerprint-chromium
         run: |
-          node scripts/download-chromium.mjs mac-arm64
-          npx electron-builder --mac dmg zip --arm64
+          node scripts/download-chromium.mjs macos
+          ARCH_LINE=$(head -n 1 resources/chromium/macos/arch.txt)
+          echo "Chromium binary architecture: $ARCH_LINE"
+          cat resources/chromium/macos/arch.txt
           mkdir -p artifacts
-          cp -f release/*.dmg release/*.zip artifacts/
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-      - name: Package macOS x64
-        run: |
-          rm -rf resources/chromium
-          node scripts/download-chromium.mjs mac-x64
-          npx electron-builder --mac dmg zip --x64
+          if [ "$ARCH_LINE" = "universal" ]; then
+            npx electron-builder --mac dmg zip --arm64 --x64
+          elif [ "$ARCH_LINE" = "arm64" ]; then
+            npx electron-builder --mac dmg zip --arm64
+          elif [ "$ARCH_LINE" = "x86_64" ]; then
+            npx electron-builder --mac dmg zip --x64
+          else
+            echo "The DMG binary architecture was not recognized."
+            exit 1
+          fi
           cp -f release/*.dmg release/*.zip artifacts/
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false

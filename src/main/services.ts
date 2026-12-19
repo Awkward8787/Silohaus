@@ -9,6 +9,7 @@ import { parseCookies, formatCookies } from '../shared/cookies/convert'
 import { chromeStoreId } from '../shared/extensions/crx'
 import { decideGuard } from '../shared/proxy/guard'
 import { parseProxy, parseProxyList, upstreamProxyUrl } from '../shared/proxy/parse'
+import { readDnsLeak } from '../shared/dns/leak'
 import { mapPool, runProxyCheck } from '../shared/proxy/check'
 import { proxyFreshness } from '../shared/proxy/status'
 import type { CheckResult, Fingerprint } from '../shared/types'
@@ -135,13 +136,23 @@ export function createBackend(options: {
   async function checkParsed(parsed: ReturnType<typeof parseProxy>, compareDirect: boolean): Promise<CheckResult> {
     const settings = store.getSettings()
     const ownIp = compareDirect ? await directIp() : null
-    return runProxyCheck({
+    const result = await runProxyCheck({
       proxy: parsed,
       timeoutMs: settings.checkTimeoutMs,
       compareDirectIp: compareDirect,
       directIp: ownIp,
       transport: { fetchGeo: (proxy, url, timeoutMs) => fetchThrough(proxy, url, timeoutMs) }
     })
+    result.dns = await readDnsLeak({
+      exitIp: result.exitIp,
+      exitCountry: result.country,
+      directIp: ownIp,
+      fetchText: async (url) => {
+        const response = await fetchThrough(parsed, url, settings.checkTimeoutMs)
+        return { status: response.status, body: response.body }
+      }
+    })
+    return result
   }
 
   async function fetchThrough(proxy: ReturnType<typeof parseProxy>, url: string, timeoutMs: number) {
@@ -272,7 +283,6 @@ export function createBackend(options: {
         fingerprint: resolved.fingerprint,
         proxy: Boolean(parsed),
         exitIp: check?.exitIp ?? null,
-        enginePath: join(options.extensionSource, 'engine.js'),
         cookies: profile.storage.cookies ? store.exportCookies(id) : [],
         urls
       })
