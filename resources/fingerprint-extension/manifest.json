@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Silohaus",
+  "version": "1.0.0",
+  "description": "Shows the Silohaus check page for this profile.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsEuZ+adKqOmfaDgGuYSfWTF8xU9NP9ehhrzBXtNGxqwRy0eKCIlw1FMw4LirjBrRYtz5uf+UgC3JsX2XriEZuNQjmCwgMPS1s0HCiDckORyCHc/5WCbXaQTPk7rvo+WttkC8mlJULODjusZYJaEZtI+WBK5PHcXYnpnmuWTID1TeMa9wcmvWGqwLHCGW/XOlIASJtwYGF4moV1+cgTRC21aUU+vjXMNfqzkoKt1WoOSDibHK53GG1pTSf4n9H4e1ylhKNegmSeovH9wA1up214lNdRWQhGztvRcvqbUeyj+TIkKlpb0K1R/skUIKYCRYcspdvNbzsVTLNqpj+PskGwIDAQAB",
+  "host_permissions": [
+    "https://edns.ip-api.com/*",
+    "https://bash.ws/*",
+    "https://*.bash.ws/*",
+    "https://ipinfo.io/*",
+    "https://ipapi.co/*",
+    "http://ip-api.com/*"
+  ]
+}

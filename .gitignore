@@ -145,6 +145,15 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 
+# Silohaus build output and binaries that must not be committed
+out/
+release/
+resources/chromium/
+*.sqlite
+*.sqlite-*
+*.sqlite-journal
+dist-electron/
+
 # Astro generated types
 .astro/
 

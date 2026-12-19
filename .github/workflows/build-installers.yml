@@ -1,0 +1,65 @@
+name: Installers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Package the Mac build that matches fingerprint-chromium
+        run: |
+          node scripts/download-chromium.mjs macos
+          ARCH_LINE=$(head -n 1 resources/chromium/macos/arch.txt)
+          echo "Chromium binary architecture: $ARCH_LINE"
+          cat resources/chromium/macos/arch.txt
+          mkdir -p artifacts
+          if [ "$ARCH_LINE" = "universal" ]; then
+            npx electron-builder --mac dmg zip --arm64 --x64
+          elif [ "$ARCH_LINE" = "arm64" ]; then
+            npx electron-builder --mac dmg zip --arm64
+          elif [ "$ARCH_LINE" = "x86_64" ]; then
+            npx electron-builder --mac dmg zip --x64
+          else
+            echo "The DMG binary architecture was not recognized."
+            exit 1
+          fi
+          cp -f release/*.dmg release/*.zip artifacts/
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Silohaus-Mac
+          path: |
+            artifacts/*.dmg
+            artifacts/*.zip
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/download-chromium.mjs win64
+      - run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Silohaus-Windows
+          path: release/*.exe
+          if-no-files-found: error

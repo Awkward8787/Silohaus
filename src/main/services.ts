@@ -1,0 +1,773 @@
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { routeApi } from '../shared/api/route'
+import type { LaunchResponse, ProfileDraft, ProfileListItem, SilohausApi, Snapshot } from '../shared/bridge'
+import { pageConfig, renderCheckPage } from '../shared/fingerprint/check-page'
+import { checkExtensionUrl } from '../shared/fingerprint/extension-page'
+import { CHROME_FULL_VERSION, generateFingerprint, resolveLaunchFingerprint } from '../shared/fingerprint/generate'
+import { FINGERPRINT_ENGINE_LABEL } from '../shared/fingerprint/engine'
+import { parseCookies, formatCookies } from '../shared/cookies/convert'
+import { chromeStoreId } from '../shared/extensions/crx'
+import { launchGate } from '../shared/proxy/guard'
+import { parseProxy, parseProxyList, upstreamProxyUrl } from '../shared/proxy/parse'
+import { readDnsLeak } from '../shared/dns/leak'
+import { mapPool, runProxyCheck } from '../shared/proxy/check'
+import { proxyFreshness } from '../shared/proxy/status'
+import type { CheckResult, Fingerprint } from '../shared/types'
+import { startApiServer } from './api/server'
+import { preparePage } from './browser/cdp'
+import { chromeVersion, launchChromium, profilePaths } from './browser/launch'
+import { engineBlock, locateBrowser, missingEngineMessage } from './browser/locate'
+import { writeProfileFiles } from './browser/profile-files'
+import { stageExtension } from './browser/stage'
+import { openDatabase } from './db/schema'
+import { createStore, type ProfileInput } from './db/store'
+import { fetchViaForwarder, probeUpstream, startForwarder } from './proxy/forwarder'
+import { createSecretBox, type SafeStorageLike } from './secrets/box'
+
+interface Session {
+  profileId: string
+  pid: number
+  debugPort: number
+  wsEndpoint: string
+  forwarder: { port: number; close: () => Promise<void> } | null
+  live: 'checking' | 'ok' | 'lost' | 'direct'
+  exitIp: string | null
+  country: string | null
+  exitAsn: string | null
+  exitIsp: string | null
+  directIp: string | null
+  key: string
+  fingerprint: Fingerprint
+  stopHandle: (force?: boolean) => Promise<void>
+  timer?: ReturnType<typeof setInterval>
+}
+
+export interface Backend {
+  api: Omit<SilohausApi, 'onEvent'>
+  close: () => Promise<void>
+  notify: () => void
+  setNotifier: (notify: () => void) => void
+}
+
+export function createBackend(options: {
+  dbPath: string
+  userData: string
+  extensionSource: string
+  resourcesDir: string
+  version: string
+  safeStorage?: SafeStorageLike
+  encryptionAvailable?: boolean
+  sandbox?: boolean
+  saveText?: (filename: string, contents: string) => Promise<string | null>
+  pickDirectory?: () => Promise<string | null>
+}): Backend {
+  mkdirSync(options.userData, { recursive: true })
+  const db = openDatabase(options.dbPath)
+  const secrets = createSecretBox({
+    safeStorage: options.safeStorage,
+    encryptionAvailable: options.encryptionAvailable,
+    keyFile: join(options.userData, 'secret.key')
+  })
+  const store = createStore(db, secrets)
+  store.ensureToken()
+  const sessions = new Map<string, Session>()
+  let notifier: () => void = () => undefined
+  let apiServer: { close: () => Promise<void> } | null = null
+  let apiError: string | null = null
+  let engineReport: Snapshot['engine'] = { label: FINGERPRINT_ENGINE_LABEL, version: null, path: null }
+  void refreshEngine()
+  async function refreshEngine() {
+    const located = locateBrowser({
+      platform: process.platform,
+      arch: process.arch,
+      resourcesDir: options.resourcesDir,
+      configured: store.getSettings().chromiumPath,
+      envPath: process.env.SILOHAUS_CHROMIUM
+    })
+    if (!located) {
+      engineReport = { label: 'fingerprint-chromium is not installed', version: null, path: null }
+    } else {
+      const version = await chromeVersion(located.path)
+      engineReport = {
+        label: version ? `Chromium ${version}` : located.path,
+        version,
+        path: located.path
+      }
+    }
+    changed()
+  }
+  let directCache: { ip: string; at: number } | null = null
+  const purged = store.purgeTrash(store.getSettings().trashHours * 60 * 60 * 1000)
+  for (const id of purged) removeProfileDir(options.userData, id)
+
+  function changed() {
+    notifier()
+  }
+
+  function toList(trashed: boolean): ProfileListItem[] {
+    const proxies = new Map(store.listProxies().map((proxy) => [proxy.id, proxy]))
+    return store.listSummaries(trashed).map((row) => {
+      const proxy = row.proxyId ? proxies.get(row.proxyId) : undefined
+      const session = sessions.get(row.id)
+      return {
+        ...row,
+        running: Boolean(session),
+        error: session?.live === 'lost' ? 'Proxy lost' : row.error,
+        proxyLabel: proxy ? `${proxy.protocol}://${proxy.host}:${proxy.port}` : null,
+        proxyFreshness: proxyFreshness(proxy?.check ?? null, Date.now()),
+        live: session?.live ?? null,
+        exitIp: session?.exitIp ?? proxy?.check?.exitIp ?? null,
+        country: session?.country ?? proxy?.check?.country ?? null
+      }
+    })
+  }
+
+  function snapshot(): Snapshot {
+    const profiles = toList(false)
+    const trash = toList(true)
+    return {
+      version: options.version,
+      profiles,
+      trash,
+      proxies: store.listProxies(),
+      folders: store.listFolders(),
+      tags: store.listTags(),
+      extensions: store.listExtensions(),
+      templates: store.listTemplates(),
+      settings: store.getSettings(),
+      counts: {
+        profiles: profiles.length,
+        running: profiles.filter((item) => item.running).length,
+        trash: trash.length,
+        proxies: store.listProxies().length
+      },
+      apiError,
+      engine: engineReport
+    }
+  }
+
+  async function directIp(): Promise<string | null> {
+    if (directCache && Date.now() - directCache.at < 5 * 60 * 1000) return directCache.ip
+    try {
+      const response = await fetch('https://ipinfo.io/json', { signal: AbortSignal.timeout(4000) })
+      const body = (await response.json()) as { ip?: string }
+      if (!body.ip) return null
+      directCache = { ip: body.ip, at: Date.now() }
+      return body.ip
+    } catch {
+      return null
+    }
+  }
+
+  async function checkParsed(parsed: ReturnType<typeof parseProxy>, compareDirect: boolean): Promise<CheckResult> {
+    const settings = store.getSettings()
+    const ownIp = compareDirect ? await directIp() : null
+    const result = await runProxyCheck({
+      proxy: parsed,
+      timeoutMs: settings.checkTimeoutMs,
+      compareDirectIp: compareDirect,
+      directIp: ownIp,
+      transport: { fetchGeo: (proxy, url, timeoutMs) => fetchThrough(proxy, url, timeoutMs) }
+    })
+    result.dns = await readDnsLeak({
+      exitIp: result.exitIp,
+      exitCountry: result.country,
+      exitAsn: result.asn,
+      exitIsp: result.isp,
+      directIp: ownIp,
+      fetchText: async (url) => {
+        const response = await fetchThrough(parsed, url, settings.checkTimeoutMs)
+        return { status: response.status, body: response.body }
+      }
+    })
+    return result
+  }
+
+  async function fetchThrough(proxy: ReturnType<typeof parseProxy>, url: string, timeoutMs: number) {
+    const forwarder = await startForwarder(upstreamProxyUrl(proxy))
+    try {
+      const response = await fetchViaForwarder(forwarder.port, url, timeoutMs)
+      if (response.status === 407) throw Object.assign(new Error('407'), { status: 407, code: 'AUTH' })
+      if (response.status >= 500) {
+        const probed = await probeUpstream(proxy, Math.min(timeoutMs, 3000))
+        if (probed) throw probed
+      }
+      return response
+    } finally {
+      await forwarder.close()
+    }
+  }
+
+  async function startProfile(id: string, extra: { launchAnyway?: boolean; headless?: boolean; flags?: string } = {}): Promise<LaunchResponse> {
+    const profile = store.getProfile(id)
+    if (!profile) return { ok: false, message: 'Profile not found' }
+    const existing = sessions.get(id)
+    if (existing) {
+      return { ok: true, profileId: id, wsEndpoint: existing.wsEndpoint, debugPort: existing.debugPort, exitIp: existing.exitIp, country: existing.country }
+    }
+    const settings = store.getSettings()
+    const parsed = profile.proxyId ? store.proxySecrets(profile.proxyId) : null
+    let forwarder: { port: number; close: () => Promise<void> } | null = null
+    let check: CheckResult | null = null
+    let ownIp: string | null = null
+    if (parsed) {
+      forwarder = await startForwarder(upstreamProxyUrl(parsed))
+      ownIp = await directIp()
+      try {
+        check = await runProxyCheck({
+          proxy: parsed,
+          timeoutMs: settings.checkTimeoutMs,
+          compareDirectIp: settings.compareDirectIp,
+          directIp: ownIp,
+          transport: {
+            fetchGeo: async (_proxy, url, timeoutMs) => {
+              const response = await fetchViaForwarder(forwarder!.port, url, timeoutMs)
+              if (response.status === 407) throw Object.assign(new Error('407'), { status: 407, code: 'AUTH' })
+              return response
+            }
+          }
+        })
+        check.dns = await readDnsLeak({
+          exitIp: check.exitIp,
+          exitCountry: check.country,
+          exitAsn: check.asn,
+          exitIsp: check.isp,
+          directIp: ownIp,
+          fetchText: async (url) => {
+            const response = await fetchViaForwarder(forwarder!.port, url, settings.checkTimeoutMs)
+            return { status: response.status, body: response.body }
+          }
+        })
+        if (profile.proxyId) store.saveCheck(profile.proxyId, check)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Proxy check failed'
+        const guardOn = launchGate({
+          globalRequired: settings.requireProxy,
+          globalMode: settings.guardMode,
+          profileOverride: profile.requireProxy,
+          hasProxy: true,
+          checkOk: false,
+          checkThrew: true,
+          checkDetail: message,
+          dnsVerdict: 'unreachable',
+          dnsDetail: message,
+          launchAnyway: Boolean(extra.launchAnyway)
+        })
+        await forwarder.close()
+        forwarder = null
+        return { ok: false, action: guardOn.action === 'allow' ? 'block' : guardOn.action, message: guardOn.message ?? message }
+      }
+    }
+    const decision = launchGate({
+      globalRequired: settings.requireProxy,
+      globalMode: settings.guardMode,
+      profileOverride: profile.requireProxy,
+      hasProxy: Boolean(parsed),
+      checkOk: parsed ? Boolean(check?.ok) : false,
+      checkDetail: check?.dns?.verdict === 'leak' ? check.dns.detail : check?.failureDetail ?? undefined,
+      launchAnyway: Boolean(extra.launchAnyway),
+      dnsVerdict: check?.dns?.verdict,
+      dnsDetail: check?.dns?.detail
+    })
+    if (decision.action !== 'allow') {
+      await forwarder?.close()
+      return { ok: false, action: decision.action, message: decision.message, failureReason: check?.failureReason ?? null }
+    }
+    const locateInput = {
+      platform: process.platform,
+      arch: process.arch,
+      resourcesDir: options.resourcesDir,
+      configured: settings.chromiumPath,
+      envPath: process.env.SILOHAUS_CHROMIUM
+    }
+    const blocked = engineBlock(locateInput)
+    if (blocked) {
+      await forwarder?.close()
+      return { ok: false, message: missingEngineMessage(blocked, true) }
+    }
+    const located = locateBrowser(locateInput)
+    if (!located) {
+      await forwarder?.close()
+      return { ok: false, message: missingEngineMessage(settings.chromiumPath) }
+    }
+    const version = (await chromeVersion(located.path)) ?? CHROME_FULL_VERSION
+    const resolved = resolveLaunchFingerprint(profile.fingerprint, {
+      proxyTimezone: check?.timezone,
+      proxyLatitude: check?.latitude,
+      proxyLongitude: check?.longitude,
+      proxyCountry: check?.country,
+      systemTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      systemLocale: Intl.DateTimeFormat().resolvedOptions().locale,
+      chromeVersion: version,
+      proxied: Boolean(parsed)
+    })
+    if (parsed && resolved.geoSyncBlocked) {
+      await forwarder?.close()
+      return { ok: false, action: 'block', message: resolved.warnings.join(' ') }
+    }
+    const paths = profilePaths(options.userData, id)
+    const config = pageConfig(resolved.fingerprint, {
+      proxy: Boolean(parsed),
+      exitIp: check?.exitIp ?? null,
+      exitCountry: check?.country ?? null,
+      exitAsn: check?.asn ?? null,
+      exitIsp: check?.isp ?? null,
+      directIp: ownIp,
+      engineLabel: engineReport.label
+    })
+    stageExtension(options.extensionSource, paths.extensionDir, config)
+    const extensionPaths = [paths.extensionDir]
+    if (profile.storage.extensions) {
+      for (const extensionId of profile.extensionIds) {
+        const extension = store.listExtensions().find((item) => item.id === extensionId)
+        if (extension?.path && existsSync(extension.path)) extensionPaths.push(extension.path)
+      }
+    }
+    writeProfileFiles(paths.userDataDir, profile.storage.bookmarks ? profile.bookmarks : [], profile.storage, Boolean(parsed))
+    const key = randomBytes(16).toString('hex')
+    const urls = [
+      ...(profile.openCheck ? [checkExtensionUrl()] : []),
+      ...profile.startPages
+    ]
+    try {
+      const handle = await launchChromium({
+        binary: located.path,
+        userDataDir: paths.userDataDir,
+        lockFile: paths.lockFile,
+        fingerprint: resolved.fingerprint,
+        proxyPort: forwarder?.port ?? null,
+        extensionDir: extensionPaths.join(','),
+        extraSwitches: [profile.launchSwitches, extra.flags ?? ''].filter(Boolean).join(' '),
+        headless: Boolean(extra.headless),
+        sandbox: options.sandbox !== false && process.env.SILOHAUS_NO_SANDBOX !== '1',
+        startUrl: 'about:blank'
+      })
+      await preparePage({
+        wsEndpoint: handle.wsEndpoint,
+        fingerprint: resolved.fingerprint,
+        proxy: Boolean(parsed),
+        exitIp: check?.exitIp ?? null,
+        cookies: profile.storage.cookies ? store.exportCookies(id) : [],
+        urls
+      })
+      const session: Session = {
+        profileId: id,
+        pid: handle.pid,
+        debugPort: handle.debugPort,
+        wsEndpoint: handle.wsEndpoint,
+        forwarder,
+        live: parsed ? (check?.ok ? 'ok' : 'lost') : 'direct',
+        exitIp: check?.exitIp ?? null,
+        country: check?.country ?? null,
+        exitAsn: check?.asn ?? null,
+        exitIsp: check?.isp ?? null,
+        directIp: ownIp,
+        key,
+        fingerprint: resolved.fingerprint,
+        stopHandle: (force) => handle.stop(force)
+      }
+      sessions.set(id, session)
+      store.markLaunch(id, check && !check.ok ? check.failureDetail : null)
+      armRecheck(session, parsed, profile.proxyId)
+      changed()
+      return {
+        ok: true,
+        profileId: id,
+        wsEndpoint: handle.wsEndpoint,
+        debugPort: handle.debugPort,
+        exitIp: session.exitIp,
+        country: session.country
+      }
+    } catch (error) {
+      await forwarder?.close()
+      const message = error instanceof Error ? error.message : 'Launch failed'
+      store.setError(id, message)
+      changed()
+      return { ok: false, message }
+    }
+  }
+
+  function armRecheck(session: Session, parsed: ReturnType<typeof parseProxy> | null, proxyId: string | null) {
+    if (!parsed || !proxyId) return
+    const minutes = store.getSettings().recheckMinutes
+    const timer = setInterval(() => {
+      void recheck(session, parsed, proxyId)
+    }, Math.max(1, minutes) * 60 * 1000)
+    timer.unref?.()
+    session.timer = timer
+  }
+
+  async function recheck(session: Session, parsed: ReturnType<typeof parseProxy>, proxyId: string) {
+    session.live = 'checking'
+    changed()
+    const settings = store.getSettings()
+    const result = await runProxyCheck({
+      proxy: parsed,
+      timeoutMs: settings.checkTimeoutMs,
+      compareDirectIp: settings.compareDirectIp,
+      directIp: settings.compareDirectIp ? await directIp() : null,
+      transport: {
+        fetchGeo: async (_proxy, url, timeoutMs) => {
+          if (!session.forwarder) throw Object.assign(new Error('Forwarder is closed'), { code: 'FORWARDER' })
+          return fetchViaForwarder(session.forwarder.port, url, timeoutMs)
+        }
+      }
+    })
+    store.saveCheck(proxyId, result)
+    session.live = result.ok ? 'ok' : 'lost'
+    session.exitIp = result.exitIp
+    session.country = result.country
+    store.setError(session.profileId, result.ok ? null : result.failureDetail)
+    changed()
+  }
+
+  async function stopProfile(id: string, force = false) {
+    const session = sessions.get(id)
+    const profile = store.getProfile(id)
+    if (session?.timer) clearInterval(session.timer)
+    if (session) {
+      await session.stopHandle(force)
+      await session.forwarder?.close()
+      sessions.delete(id)
+    }
+    if (profile?.oneTime) store.trash([id])
+    changed()
+  }
+
+  const api: Omit<SilohausApi, 'onEvent'> = {
+    snapshot: async () => snapshot(),
+    getProfile: async (id) => store.getProfile(id),
+    saveProfile: async (draft, id) => {
+      const input = draftToInput(draft)
+      const saved = id ? store.updateProfile(id, input) : store.createProfile(input)
+      changed()
+      return saved
+    },
+    cloneProfile: async (id) => {
+      const current = store.getProfile(id)
+      if (!current) throw new Error('Profile not found')
+      const copy = store.createProfile(draftToInput({ ...current, name: `Copy of ${current.name}` }))
+      const cookies = store.exportCookies(id)
+      if (cookies.length) store.importCookies(copy.id, cookies)
+      changed()
+      return store.getProfile(copy.id)!
+    },
+    trash: async (ids) => {
+      for (const id of ids) if (sessions.has(id)) await stopProfile(id, true)
+      store.trash(ids)
+      changed()
+    },
+    restore: async (ids) => {
+      store.restore(ids)
+      changed()
+    },
+    purge: async () => {
+      const ids = store.purgeTrash(0)
+      for (const id of ids) removeProfileDir(options.userData, id)
+      changed()
+      return ids.length
+    },
+    bulk: async (ids, patch) => {
+      store.bulk(ids, patch)
+      changed()
+    },
+    start: (id, launchAnyway) => startProfile(id, { launchAnyway }),
+    stop: (id, force) => stopProfile(id, force),
+    exportProfiles: async (ids) => {
+      const payload = JSON.stringify(
+        ids.map((id) => store.getProfile(id)).filter((item) => item !== null).map((item) => ({ ...item, fingerprint: item.fingerprint })),
+        null,
+        2
+      )
+      if (options.saveText) await options.saveText('profiles.json', payload)
+      return payload
+    },
+    setPassword: async (id, password) => {
+      store.setPassword(id, password)
+      changed()
+    },
+    importCookies: async (id, text) => {
+      const cookies = parseCookies(text)
+      store.importCookies(id, cookies)
+      changed()
+      return cookies.length
+    },
+    exportCookies: async (id, format, password) => {
+      const profile = store.getProfile(id)
+      if (profile?.passwordSet && !store.checkPassword(id, password)) throw new Error('Profile password does not match')
+      const text = formatCookies(store.exportCookies(id), format)
+      if (options.saveText) await options.saveText(`cookies.${format === 'netscape' ? 'txt' : 'json'}`, text)
+      return text
+    },
+    saveProxy: async (input) => {
+      const parsed = parseProxy(input.raw)
+      if (input.id) {
+        store.updateProxy(input.id, { name: input.name, parsed, changeIpUrl: input.changeIpUrl, keepPassword: input.keepPassword && !parsed.password })
+        changed()
+        return store.getProxy(input.id)!
+      }
+      const created = store.createProxy({ name: input.name, parsed, changeIpUrl: input.changeIpUrl })
+      changed()
+      return created
+    },
+    importProxies: async (text, namePrefix) => {
+      const result = parseProxyList(text, { namePrefix })
+      for (const proxy of result.proxies) store.createProxy({ name: proxy.name, parsed: proxy })
+      changed()
+      return { added: result.proxies.length, errors: result.errors.map((error) => `Line ${error.line}: ${error.message}`) }
+    },
+    deleteProxies: async (ids) => {
+      store.deleteProxies(ids)
+      changed()
+    },
+    checkProxies: async (ids, compareDirect) => {
+      const results = await mapPool(ids, 10, async (id) => {
+        const parsed = store.proxySecrets(id)
+        if (!parsed) return null
+        const result = await checkParsed(parsed, compareDirect)
+        store.saveCheck(id, result)
+        return result
+      })
+      changed()
+      return results.filter((result): result is CheckResult => result !== null)
+    },
+    checkText: async (raw, compareDirect) => checkParsed(parseProxy(raw), compareDirect),
+    changeIp: async (id) => {
+      const proxy = store.getProxy(id)
+      const parsed = store.proxySecrets(id)
+      if (!proxy || !parsed) throw new Error('Proxy not found')
+      if (proxy.changeIpUrl) await fetch(proxy.changeIpUrl, { signal: AbortSignal.timeout(8000) })
+      const result = await checkParsed(parsed, store.getSettings().compareDirectIp)
+      store.saveCheck(id, result)
+      changed()
+      return result
+    },
+    directIp,
+    createFolder: async (name) => {
+      const folder = store.createFolder(name)
+      changed()
+      return folder
+    },
+    createTag: async (name, color) => {
+      const tag = store.createTag(name, color)
+      changed()
+      return tag
+    },
+    deleteTag: async (id) => {
+      store.deleteTag(id)
+      changed()
+    },
+    saveTemplate: async (input) => {
+      if (input.id) {
+        store.updateTemplate(input.id, input)
+        changed()
+        return store.listTemplates().find((item) => item.id === input.id)!
+      }
+      const created = store.createTemplate(input)
+      changed()
+      return created
+    },
+    deleteTemplate: async (id) => {
+      store.deleteTemplate(id)
+      changed()
+    },
+    addExtensionPath: async (name, path) => {
+      if (!existsSync(join(path, 'manifest.json'))) throw new Error('That folder has no manifest.json')
+      const created = store.createExtension({ name, source: 'unpacked', path })
+      changed()
+      return created
+    },
+    addExtensionStore: async (input) => {
+      const storeId = chromeStoreId(input)
+      if (!storeId) throw new Error('Paste a Chrome Web Store URL or a 32-character extension id')
+      const created = store.createExtension({ name: `Extension ${storeId.slice(0, 8)}`, source: 'store', storeId })
+      changed()
+      return created
+    },
+    deleteExtension: async (id) => {
+      store.deleteExtension(id)
+      changed()
+    },
+    pickExtension: async () => (options.pickDirectory ? options.pickDirectory() : null),
+    updateSettings: async (patch) => {
+      const next = store.updateSettings(patch)
+      await listen()
+      changed()
+      return next
+    },
+    regenerateToken: async () => {
+      const token = randomBytes(32).toString('hex')
+      store.updateSettings({ apiToken: token })
+      changed()
+      return token
+    }
+  }
+
+  async function listen() {
+    const settings = store.getSettings()
+    await apiServer?.close().catch(() => undefined)
+    apiServer = null
+    if (!settings.apiEnabled) return
+    try {
+      apiServer = await startApiServer(settings.apiPort, (request) =>
+        routeApi(request, {
+          token: store.ensureToken(),
+          version: options.version,
+          active: () =>
+            [...sessions.values()].map((session) => ({
+              uuid: session.profileId,
+              ws_endpoint: session.wsEndpoint,
+              debug_port: session.debugPort
+            })),
+          start: async (body) => {
+            const id = String(body.uuid ?? '')
+            const profile = store.getProfile(id)
+            if (profile?.protectFromApi && body.trash) return { error: 'This profile is protected from the API' }
+            const result = await startProfile(id, {
+              launchAnyway: Boolean(body.launch_anyway),
+              headless: Boolean(body.headless),
+              flags: Array.isArray(body.flags) ? body.flags.join(' ') : ''
+            })
+            return {
+              uuid: id,
+              ws_endpoint: result.wsEndpoint ?? null,
+              debug_port: result.debugPort ?? null,
+              state: result.ok ? 'running' : 'stopped',
+              error: result.ok ? null : result.message
+            }
+          },
+          stop: async (body) => {
+            await stopProfile(String(body.uuid ?? ''), Boolean(body.force))
+            return { ok: true }
+          },
+          oneTime: async (body) => {
+            const fingerprint = generateFingerprint({
+              os: body.os === 'macos-arm' || body.os === 'macos-intel' ? body.os : 'windows'
+            })
+            let proxyId: string | null = null
+            if (typeof body.proxy === 'string' && body.proxy) {
+              const parsed = parseProxy(body.proxy)
+              proxyId = store.createProxy({ name: 'One-time proxy', parsed }).id
+            }
+            const profile = store.createProfile({
+              ...blankDraft(fingerprint),
+              name: typeof body.name === 'string' && body.name ? body.name : 'One-time profile',
+              proxyId,
+              oneTime: true,
+              openCheck: false
+            })
+            const result = await startProfile(profile.id, { headless: body.headless !== false, launchAnyway: Boolean(body.launch_anyway) })
+            return { uuid: profile.id, ws_endpoint: result.wsEndpoint ?? null, debug_port: result.debugPort ?? null, error: result.ok ? null : result.message }
+          },
+          check: async (body) => {
+            if (typeof body.uuid === 'string') {
+              const parsed = store.proxySecrets(body.uuid)
+              if (!parsed) return { ok: false, failureReason: 'unknown', failureDetail: 'Proxy not found' }
+              const result = await checkParsed(parsed, Boolean(body.compare_direct))
+              store.saveCheck(body.uuid, result)
+              changed()
+              return result
+            }
+            if (typeof body.proxy === 'string') return checkParsed(parseProxy(body.proxy), Boolean(body.compare_direct))
+            return { ok: false, failureDetail: 'Provide a proxy id or a proxy string' }
+          },
+          fingerprint: (id, key) => {
+            const session = sessions.get(id)
+            if (!session || !key || key !== session.key) return null
+            const html = renderCheckPage(
+              pageConfig(session.fingerprint, {
+                proxy: Boolean(session.forwarder),
+                exitIp: session.exitIp,
+                exitCountry: session.country,
+                exitAsn: session.exitAsn,
+                exitIsp: session.exitIsp,
+                directIp: session.directIp,
+                engineLabel: engineReport.label
+              })
+            )
+            return { status: 200, html }
+          }
+        })
+      )
+      apiError = null
+    } catch (error) {
+      apiError = error instanceof Error ? error.message : 'The local API port is already in use'
+    }
+  }
+
+  return {
+    api,
+    close: async () => {
+      for (const id of [...sessions.keys()]) await stopProfile(id, true)
+      await apiServer?.close().catch(() => undefined)
+      db.close()
+    },
+    notify: changed,
+    setNotifier: (notify) => {
+      notifier = notify
+    }
+  }
+
+  function blankDraft(fingerprint: ProfileInput['fingerprint']): ProfileInput {
+    return {
+      name: 'Profile',
+      icon: 'mark-1',
+      iconColor: 'moss',
+      folderId: null,
+      notes: '',
+      proxyId: null,
+      templateId: null,
+      tagIds: [],
+      extensionIds: [],
+      startPages: [],
+      openCheck: true,
+      bookmarks: [],
+      storage: store.defaultStorage(),
+      fingerprint,
+      requireProxy: 'inherit',
+      protectFromApi: false,
+      launchSwitches: '',
+      oneTime: false
+    }
+  }
+}
+
+function draftToInput(draft: ProfileDraft): ProfileInput {
+  return {
+    name: draft.name,
+    icon: draft.icon,
+    iconColor: draft.iconColor,
+    folderId: draft.folderId,
+    notes: draft.notes,
+    proxyId: draft.proxyId,
+    templateId: draft.templateId,
+    tagIds: draft.tagIds,
+    extensionIds: draft.extensionIds,
+    startPages: draft.startPages,
+    openCheck: draft.openCheck,
+    bookmarks: draft.bookmarks,
+    storage: draft.storage,
+    fingerprint: draft.fingerprint,
+    requireProxy: draft.requireProxy,
+    protectFromApi: draft.protectFromApi,
+    launchSwitches: draft.launchSwitches,
+    oneTime: draft.oneTime
+  }
+}
+
+function removeProfileDir(root: string, id: string) {
+  const paths = profilePaths(root, id)
+  for (const target of [paths.userDataDir, paths.extensionDir, paths.lockFile]) {
+    try {
+      rmSync(target, { recursive: true, force: true })
+    } catch {
+      /* The folder may already be gone. */
+    }
+  }
+}
+
+export async function bootBackend(backend: Backend) {
+  await backend.api.updateSettings({})
+}

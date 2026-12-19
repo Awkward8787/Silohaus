@@ -1,0 +1,43 @@
+{
+  "name": "silohaus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first multi-profile browser with unlimited profiles, unlimited proxies, and built-in proxy verification.",
+  "license": "AGPL-3.0-only",
+  "author": "Silohaus contributors",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "lint": "eslint .",
+    "test": "VITE_CONFIG_NATIVE_IGNORE_WARNING=true NODE_OPTIONS=--disable-warning=ExperimentalWarning node ./node_modules/vitest/vitest.mjs run",
+    "test:watch": "node --disable-warning=ExperimentalWarning ./node_modules/vitest/vitest.mjs",
+    "chromium:download": "node scripts/download-chromium.mjs",
+    "dist:mac": "electron-vite build && electron-builder --mac dmg zip",
+    "dist:win": "electron-vite build && electron-builder --win nsis"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans": "5.3.1",
+    "proxy-chain": "3.0.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "undici": "^7.30.5"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.7",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}
