@@ -1,0 +1,56 @@
+export interface ApiResult {
+  status: number
+  body: unknown
+  contentType: string
+}
+
+export interface ApiDeps {
+  token: string
+  version: string
+  active: () => unknown
+  start: (body: Record<string, unknown>) => Promise<unknown>
+  stop: (body: Record<string, unknown>) => Promise<unknown>
+  oneTime: (body: Record<string, unknown>) => Promise<unknown>
+  check: (body: Record<string, unknown>) => Promise<unknown>
+  fingerprint: (id: string, key: string | null) => { status: number; html: string } | null
+}
+
+export async function routeApi(
+  request: { method: string; url: string; headers: Record<string, string | undefined>; body: string },
+  deps: ApiDeps
+): Promise<ApiResult> {
+  const url = new URL(request.url, 'http://127.0.0.1')
+  if (request.method === 'GET' && url.pathname.startsWith('/fingerprint/')) {
+    const id = decodeURIComponent(url.pathname.slice('/fingerprint/'.length))
+    const page = deps.fingerprint(id, url.searchParams.get('k'))
+    if (!page) return json(404, { error: 'Check page not found' })
+    return { status: page.status, body: page.html, contentType: 'text/html; charset=utf-8' }
+  }
+  if (!authorized(request.headers, deps.token)) return json(401, { error: 'Token required' })
+  let body: Record<string, unknown> = {}
+  if (request.body) {
+    try {
+      body = JSON.parse(request.body) as Record<string, unknown>
+    } catch {
+      return json(400, { error: 'Request body is not JSON' })
+    }
+  }
+  if (request.method === 'GET' && url.pathname === '/api/version') return json(200, { version: deps.version })
+  if (request.method === 'GET' && url.pathname === '/api/profiles/active') return json(200, { profiles: deps.active() })
+  if (request.method === 'POST' && url.pathname === '/api/profiles/start') return json(200, await deps.start(body))
+  if (request.method === 'POST' && url.pathname === '/api/profiles/stop') return json(200, await deps.stop(body))
+  if (request.method === 'POST' && url.pathname === '/api/profiles/one-time') return json(200, await deps.oneTime(body))
+  if (request.method === 'POST' && url.pathname === '/api/proxies/check') return json(200, await deps.check(body))
+  return json(404, { error: 'Not found' })
+}
+
+function authorized(headers: Record<string, string | undefined>, token: string): boolean {
+  const header = headers.authorization || headers.Authorization || ''
+  const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
+  const alt = headers['x-silohaus-token'] || headers['X-Silohaus-Token'] || ''
+  return Boolean(token) && (bearer === token || alt === token)
+}
+
+function json(status: number, body: unknown): ApiResult {
+  return { status, body, contentType: 'application/json; charset=utf-8' }
+}

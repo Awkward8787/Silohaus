@@ -1,0 +1,32 @@
+appId: app.silohaus.desktop
+productName: Silohaus
+copyright: Copyright © 2026 Silohaus contributors
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+  - LICENSE
+extraResources:
+  - from: resources/fingerprint-extension
+    to: fingerprint-extension
+  - from: resources/chromium
+    to: chromium
+asar: true
+npmRebuild: false
+mac:
+  category: public.app-category.utilities
+  identity: null
+  target:
+    - target: dmg
+    - target: zip
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: Silohaus-Setup-${version}.${ext}
+artifactName: Silohaus-${version}-${os}-${arch}.${ext}

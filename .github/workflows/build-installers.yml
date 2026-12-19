@@ -1,0 +1,49 @@
+name: Installers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    types: [labeled]
+
+jobs:
+  mac:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'build-installers'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/download-chromium.mjs mac-arm64 mac-x64
+      - run: npm run dist:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Silohaus-Mac
+          path: release/*.{dmg,zip}
+          if-no-files-found: error
+
+  windows:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'build-installers'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/download-chromium.mjs win64
+      - run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Silohaus-Windows
+          path: release/*.exe
+          if-no-files-found: error
