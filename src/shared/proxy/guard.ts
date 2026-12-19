@@ -37,6 +37,17 @@ export function decideGuard(input: GuardInput): GuardDecision {
   return { action: 'allow' }
 }
 
+export function launchGate(input: GuardInput & { dnsVerdict?: string | null; dnsDetail?: string }): GuardDecision {
+  if (input.dnsVerdict === 'leak') {
+    return decideGuard({
+      ...input,
+      checkOk: false,
+      checkDetail: input.dnsDetail || 'DNS resolved through this computer, not the proxy.'
+    })
+  }
+  return decideGuard(input)
+}
+
 function finish(mode: GuardMode, launchAnyway: boolean, message: string): GuardDecision {
   if (mode === 'warn') {
     if (launchAnyway) return { action: 'allow' }

@@ -24,12 +24,19 @@ function looksLikeHost(value: string): boolean {
   return value === 'localhost' || value.includes('.') || value.startsWith('[')
 }
 
+/** SOCKS5h and SOCKS4a send the hostname to the proxy. Plain socks5/socks4 resolve it here. */
+export function upstreamScheme(protocol: ProxyProtocol): string {
+  if (protocol === 'socks5') return 'socks5h'
+  if (protocol === 'socks4') return 'socks4a'
+  return protocol
+}
+
 export function upstreamProxyUrl(proxy: ParsedProxy): string {
   const auth =
     proxy.username !== undefined
       ? `${encodeURIComponent(proxy.username)}:${encodeURIComponent(proxy.password ?? '')}@`
       : ''
-  return `${proxy.protocol}://${auth}${proxy.host}:${proxy.port}`
+  return `${upstreamScheme(proxy.protocol)}://${auth}${proxy.host}:${proxy.port}`
 }
 
 export function parseProxy(input: string, defaultProtocol: ProxyProtocol = 'http'): ParsedProxy {

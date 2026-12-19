@@ -139,7 +139,7 @@ export function generateFingerprint(input: {
     canvasNoise: false,
     audioNoise: false,
     clientRectsNoise: false,
-    webrtc: 'ip',
+    webrtc: 'disable-udp',
     fonts: [...FONTS[input.os]],
     videoIn: rng() > 0.2 ? 1 : 0,
     audioIn: 1,
@@ -193,15 +193,18 @@ export interface LaunchContext {
   systemTimezone: string
   systemLocale: string
   chromeVersion: string
+  proxied?: boolean
 }
 
 export interface ResolvedLaunch {
   fingerprint: Fingerprint
   warnings: string[]
+  geoSyncBlocked: boolean
 }
 
 export function resolveLaunchFingerprint(fp: Fingerprint, ctx: LaunchContext): ResolvedLaunch {
   const warnings: string[] = []
+  let geoSyncBlocked = false
   const next: Fingerprint = {
     ...fp,
     chromeVersion: ctx.chromeVersion,
@@ -209,24 +212,49 @@ export function resolveLaunchFingerprint(fp: Fingerprint, ctx: LaunchContext): R
     clientHints: { ...fp.clientHints, ...chromeBrands(ctx.chromeVersion) }
   }
   if (next.timezoneMode === 'manual') {
-    if (!next.timezone) warnings.push('No manual timezone is set. The system timezone will be used.')
-    next.timezone = next.timezone || ctx.systemTimezone
+    if (!next.timezone) {
+      if (ctx.proxied) {
+        warnings.push('No manual timezone is set. This computer’s timezone will not be used.')
+        geoSyncBlocked = true
+      } else {
+        warnings.push('No manual timezone is set. The system timezone will be used.')
+        next.timezone = ctx.systemTimezone
+      }
+    }
   } else if (next.timezoneMode === 'system') {
     next.timezone = ctx.systemTimezone
   } else if (ctx.proxyTimezone) {
     next.timezone = ctx.proxyTimezone
+  } else if (ctx.proxied) {
+    next.timezone = ''
+    warnings.push('The proxy did not report a timezone. This computer’s timezone will not be used.')
+    geoSyncBlocked = true
   } else {
     next.timezone = ctx.systemTimezone
     warnings.push('The proxy did not report a timezone. The system timezone will be used.')
   }
   if (next.localeMode === 'manual') {
-    next.locale = next.locale || ctx.systemLocale
+    if (!next.locale && ctx.proxied) {
+      warnings.push('No manual language is set. This computer’s language will not be used.')
+      geoSyncBlocked = true
+    } else {
+      next.locale = next.locale || ctx.systemLocale
+    }
   } else if (next.localeMode === 'system') {
     next.locale = ctx.systemLocale
+  } else if (ctx.proxied) {
+    const locale = localeForCountry(ctx.proxyCountry)
+    if (!locale) {
+      next.locale = ''
+      warnings.push('The proxy did not report a language. This computer’s language will not be used.')
+      geoSyncBlocked = true
+    } else {
+      next.locale = locale
+    }
   } else {
     next.locale = localeForCountry(ctx.proxyCountry) ?? ctx.systemLocale
   }
-  next.languages = languagesFor(next.locale)
+  next.languages = next.locale ? languagesFor(next.locale) : []
   if (next.geolocationMode === 'ip') {
     next.latitude = ctx.proxyLatitude ?? null
     next.longitude = ctx.proxyLongitude ?? null
@@ -234,5 +262,5 @@ export function resolveLaunchFingerprint(fp: Fingerprint, ctx: LaunchContext): R
     next.latitude = null
     next.longitude = null
   }
-  return { fingerprint: next, warnings }
+  return { fingerprint: next, warnings, geoSyncBlocked }
 }

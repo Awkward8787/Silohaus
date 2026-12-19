@@ -7,7 +7,7 @@ import { pageConfig, renderCheckPage } from '../shared/fingerprint/check-page'
 import { CHROME_FULL_VERSION, generateFingerprint, resolveLaunchFingerprint } from '../shared/fingerprint/generate'
 import { parseCookies, formatCookies } from '../shared/cookies/convert'
 import { chromeStoreId } from '../shared/extensions/crx'
-import { decideGuard } from '../shared/proxy/guard'
+import { launchGate } from '../shared/proxy/guard'
 import { parseProxy, parseProxyList, upstreamProxyUrl } from '../shared/proxy/parse'
 import { readDnsLeak } from '../shared/dns/leak'
 import { mapPool, runProxyCheck } from '../shared/proxy/check'
@@ -16,7 +16,7 @@ import type { CheckResult, Fingerprint } from '../shared/types'
 import { startApiServer } from './api/server'
 import { preparePage } from './browser/cdp'
 import { chromeVersion, launchChromium, profilePaths } from './browser/launch'
-import { locateBrowser } from './browser/locate'
+import { locateBrowser, missingEngineMessage } from './browser/locate'
 import { writeProfileFiles } from './browser/profile-files'
 import { stageExtension } from './browser/stage'
 import { openDatabase } from './db/schema'
@@ -33,6 +33,9 @@ interface Session {
   live: 'checking' | 'ok' | 'lost' | 'direct'
   exitIp: string | null
   country: string | null
+  exitAsn: string | null
+  exitIsp: string | null
+  directIp: string | null
   key: string
   fingerprint: Fingerprint
   stopHandle: (force?: boolean) => Promise<void>
@@ -181,10 +184,11 @@ export function createBackend(options: {
     const parsed = profile.proxyId ? store.proxySecrets(profile.proxyId) : null
     let forwarder: { port: number; close: () => Promise<void> } | null = null
     let check: CheckResult | null = null
+    let ownIp: string | null = null
     if (parsed) {
       forwarder = await startForwarder(upstreamProxyUrl(parsed))
+      ownIp = await directIp()
       try {
-        const ownIp = settings.compareDirectIp ? await directIp() : null
         check = await runProxyCheck({
           proxy: parsed,
           timeoutMs: settings.checkTimeoutMs,
@@ -198,9 +202,20 @@ export function createBackend(options: {
             }
           }
         })
+        check.dns = await readDnsLeak({
+          exitIp: check.exitIp,
+          exitCountry: check.country,
+          exitAsn: check.asn,
+          exitIsp: check.isp,
+          directIp: ownIp,
+          fetchText: async (url) => {
+            const response = await fetchViaForwarder(forwarder!.port, url, settings.checkTimeoutMs)
+            return { status: response.status, body: response.body }
+          }
+        })
         if (profile.proxyId) store.saveCheck(profile.proxyId, check)
       } catch (error) {
-        const guardOn = decideGuard({
+        const guardOn = launchGate({
           globalRequired: settings.requireProxy,
           globalMode: settings.guardMode,
           profileOverride: profile.requireProxy,
@@ -215,14 +230,16 @@ export function createBackend(options: {
         }
       }
     }
-    const decision = decideGuard({
+    const decision = launchGate({
       globalRequired: settings.requireProxy,
       globalMode: settings.guardMode,
       profileOverride: profile.requireProxy,
       hasProxy: Boolean(parsed),
       checkOk: parsed ? Boolean(check?.ok) : false,
-      checkDetail: check?.failureDetail ?? undefined,
-      launchAnyway: Boolean(extra.launchAnyway)
+      checkDetail: check?.dns?.verdict === 'leak' ? check.dns.detail : check?.failureDetail ?? undefined,
+      launchAnyway: Boolean(extra.launchAnyway),
+      dnsVerdict: check?.dns?.verdict,
+      dnsDetail: check?.dns?.detail
     })
     if (decision.action !== 'allow') {
       await forwarder?.close()
@@ -237,7 +254,7 @@ export function createBackend(options: {
     })
     if (!located) {
       await forwarder?.close()
-      return { ok: false, message: 'No Chrome or Edge binary was found. Set a browser path in Settings, or install Google Chrome.' }
+      return { ok: false, message: missingEngineMessage(settings.chromiumPath) }
     }
     const version = (await chromeVersion(located.path)) ?? CHROME_FULL_VERSION
     const resolved = resolveLaunchFingerprint(profile.fingerprint, {
@@ -247,10 +264,22 @@ export function createBackend(options: {
       proxyCountry: check?.country,
       systemTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       systemLocale: Intl.DateTimeFormat().resolvedOptions().locale,
-      chromeVersion: version
+      chromeVersion: version,
+      proxied: Boolean(parsed)
     })
+    if (parsed && resolved.geoSyncBlocked) {
+      await forwarder?.close()
+      return { ok: false, action: 'block', message: resolved.warnings.join(' ') }
+    }
     const paths = profilePaths(options.userData, id)
-    const config = pageConfig(resolved.fingerprint, { proxy: Boolean(parsed), exitIp: check?.exitIp ?? null })
+    const config = pageConfig(resolved.fingerprint, {
+      proxy: Boolean(parsed),
+      exitIp: check?.exitIp ?? null,
+      exitCountry: check?.country ?? null,
+      exitAsn: check?.asn ?? null,
+      exitIsp: check?.isp ?? null,
+      directIp: ownIp
+    })
     stageExtension(options.extensionSource, paths.extensionDir, config)
     const extensionPaths = [paths.extensionDir]
     if (profile.storage.extensions) {
@@ -259,7 +288,7 @@ export function createBackend(options: {
         if (extension?.path && existsSync(extension.path)) extensionPaths.push(extension.path)
       }
     }
-    writeProfileFiles(paths.userDataDir, profile.storage.bookmarks ? profile.bookmarks : [], profile.storage)
+    writeProfileFiles(paths.userDataDir, profile.storage.bookmarks ? profile.bookmarks : [], profile.storage, Boolean(parsed))
     const key = randomBytes(16).toString('hex')
     const urls = [
       ...(profile.openCheck ? [`http://127.0.0.1:${settings.apiPort}/fingerprint/${id}?k=${key}`] : []),
@@ -276,7 +305,8 @@ export function createBackend(options: {
         extraSwitches: [profile.launchSwitches, extra.flags ?? ''].filter(Boolean).join(' '),
         headless: Boolean(extra.headless),
         sandbox: options.sandbox !== false && process.env.SILOHAUS_NO_SANDBOX !== '1',
-        startUrl: 'about:blank'
+        startUrl: 'about:blank',
+        apiPort: settings.apiPort
       })
       await preparePage({
         wsEndpoint: handle.wsEndpoint,
@@ -295,6 +325,9 @@ export function createBackend(options: {
         live: parsed ? (check?.ok ? 'ok' : 'lost') : 'direct',
         exitIp: check?.exitIp ?? null,
         country: check?.country ?? null,
+        exitAsn: check?.asn ?? null,
+        exitIsp: check?.isp ?? null,
+        directIp: ownIp,
         key,
         fingerprint: resolved.fingerprint,
         stopHandle: (force) => handle.stop(force)
@@ -608,7 +641,14 @@ export function createBackend(options: {
             const session = sessions.get(id)
             if (!session || !key || key !== session.key) return null
             const html = renderCheckPage(
-              pageConfig(session.fingerprint, { proxy: Boolean(session.forwarder), exitIp: session.exitIp }),
+              pageConfig(session.fingerprint, {
+                proxy: Boolean(session.forwarder),
+                exitIp: session.exitIp,
+                exitCountry: session.country,
+                exitAsn: session.exitAsn,
+                exitIsp: session.exitIsp,
+                directIp: session.directIp
+              }),
               readFileSync(join(options.extensionSource, 'engine.js'), 'utf8'),
               readFileSync(join(options.extensionSource, 'check.js'), 'utf8')
             )

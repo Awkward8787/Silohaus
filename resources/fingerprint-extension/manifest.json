@@ -2,11 +2,11 @@
   "manifest_version": 3,
   "name": "Silohaus",
   "version": "1.0.0",
-  "description": "Applies this profile's fingerprint before the page runs.",
+  "description": "Opens the Silohaus check page for this profile.",
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["config.js", "engine.js", "inject.js"],
+      "js": ["config.js", "engine.js"],
       "run_at": "document_start",
       "all_frames": true,
       "match_about_blank": true,

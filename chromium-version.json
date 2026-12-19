@@ -1,4 +1,9 @@
 {
   "version": "148.0.7778.215",
-  "engine": "fingerprint-chromium"
+  "engine": "fingerprint-chromium",
+  "sha256": {
+    "macos": "b72f091e2e1a7583eed389c4b8e3534ed355e568af8c8bbf8fc30a25e23ca679",
+    "win64": "9ef3f471b7a6641b4224532522b29141ce3746e27d55788d88e2fd951f362579",
+    "linux64": "70d239830332e5820aa34dfcb284161cac0429eee25da642830afe04bda717f4"
+  }
 }

@@ -49,10 +49,26 @@ export function parseBashWs(body: string): DnsObservation | null {
   }
 }
 
+export function providerMatch(resolverAsn: string | null, exitAsn: string | null, exitIsp: string | null): 'match' | 'mismatch' | 'unknown' {
+  const left = (resolverAsn || '').toLowerCase()
+  const right = [exitAsn, exitIsp].filter(Boolean).join(' ').toLowerCase()
+  if (!left || !right) return 'unknown'
+  const leftAs: string[] = left.match(/\bas\d+\b/g) ?? []
+  const rightAs: string[] = right.match(/\bas\d+\b/g) ?? []
+  if (leftAs.length && rightAs.length) return leftAs.some((item) => rightAs.includes(item)) ? 'match' : 'mismatch'
+  const isp = (exitIsp || '').toLowerCase()
+  if (isp && left.includes(isp)) return 'match'
+  const asn = (exitAsn || '').toLowerCase()
+  if (asn && left.includes(asn)) return 'match'
+  return 'mismatch'
+}
+
 export function judgeDnsLeak(input: {
   observation: DnsObservation | null
   exitIp: string | null
   exitCountry: string | null
+  exitAsn?: string | null
+  exitIsp?: string | null
   directIp: string | null
   error?: string | null
 }): DnsLeakResult {
@@ -82,6 +98,14 @@ export function judgeDnsLeak(input: {
   const resolverCountry = normalizeCountry(observation.resolverCountry)
   const exitCountry = normalizeCountry(input.exitCountry)
   if (resolverCountry && exitCountry && resolverCountry === exitCountry) {
+    const provider = providerMatch(observation.resolverAsn, input.exitAsn ?? null, input.exitIsp ?? null)
+    if (provider === 'mismatch') {
+      return {
+        ...base,
+        verdict: 'warning',
+        detail: `Resolver ${observation.resolverIp} is in ${observation.resolverCountry}, but its provider does not match the proxy (${input.exitIsp || input.exitAsn}). Same country is not a pass.`
+      }
+    }
     return {
       ...base,
       verdict: 'pass',
@@ -144,6 +168,8 @@ export async function readDnsLeak(input: {
   fetchText: (url: string) => Promise<{ status: number; body: string }>
   exitIp: string | null
   exitCountry: string | null
+  exitAsn?: string | null
+  exitIsp?: string | null
   directIp: string | null
   id?: string
 }): Promise<DnsLeakResult> {
@@ -152,7 +178,7 @@ export async function readDnsLeak(input: {
     const edns = await input.fetchText('https://edns.ip-api.com/json')
     if (edns.status >= 200 && edns.status < 300) {
       const parsed = parseEdns(edns.body)
-      if (parsed) return judgeDnsLeak({ observation: parsed, exitIp: input.exitIp, exitCountry: input.exitCountry, directIp: input.directIp })
+      if (parsed) return judgeDnsLeak({ observation: parsed, exitIp: input.exitIp, exitCountry: input.exitCountry, exitAsn: input.exitAsn, exitIsp: input.exitIsp, directIp: input.directIp })
       errors.push('edns.ip-api.com returned no resolver IP')
     } else {
       errors.push(`edns.ip-api.com returned HTTP ${edns.status}`)
@@ -172,7 +198,7 @@ export async function readDnsLeak(input: {
     const bash = await input.fetchText(`https://bash.ws/dnsleak/test/${id}?json`)
     if (bash.status >= 200 && bash.status < 300) {
       const parsed = parseBashWs(bash.body)
-      if (parsed) return judgeDnsLeak({ observation: parsed, exitIp: input.exitIp, exitCountry: input.exitCountry, directIp: input.directIp })
+      if (parsed) return judgeDnsLeak({ observation: parsed, exitIp: input.exitIp, exitCountry: input.exitCountry, exitAsn: input.exitAsn, exitIsp: input.exitIsp, directIp: input.directIp })
       errors.push('bash.ws returned no DNS resolver')
     } else {
       errors.push(`bash.ws returned HTTP ${bash.status}`)
@@ -180,5 +206,5 @@ export async function readDnsLeak(input: {
   } catch (error) {
     errors.push(error instanceof Error ? error.message : 'bash.ws could not be reached')
   }
-  return judgeDnsLeak({ observation: null, exitIp: input.exitIp, exitCountry: input.exitCountry, directIp: input.directIp, error: errors.join(' ') })
+  return judgeDnsLeak({ observation: null, exitIp: input.exitIp, exitCountry: input.exitCountry, exitAsn: input.exitAsn, exitIsp: input.exitIsp, directIp: input.directIp, error: errors.join(' ') })
 }

@@ -24,6 +24,6 @@ describe('locateBrowser', () => {
       resourcesDir: '/app/resources',
       exists: (path) => path.endsWith('chrome.exe') && path.includes('Program Files')
     })
-    expect(system?.path).toMatch(/Google\\Chrome/)
+    expect(system).toBeNull()
   })
 })

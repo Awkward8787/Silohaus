@@ -56,16 +56,49 @@
   }
 
   async function dnsLeak() {
+    var errors = []
     try {
       var response = await withTimeout(fetch('https://edns.ip-api.com/json', { cache: 'no-store' }), 8000)
-      if (!response.ok) return { error: 'edns.ip-api.com returned HTTP ' + response.status }
-      var data = await response.json()
-      var dns = data && data.dns
-      if (!dns || !dns.ip) return { error: 'edns.ip-api.com returned no resolver IP' }
-      var geo = dns.geo || ''
-      return { resolverIp: dns.ip, resolverCountry: geo.split(' - ')[0] || '', resolverAsn: geo }
+      if (response.ok) {
+        var data = await response.json()
+        var dns = data && data.dns
+        if (dns && dns.ip) {
+          var geo = dns.geo || ''
+          return { resolverIp: dns.ip, resolverCountry: geo.split(' - ')[0] || '', resolverAsn: geo }
+        }
+        errors.push('edns.ip-api.com returned no resolver IP')
+      } else {
+        errors.push('edns.ip-api.com returned HTTP ' + response.status)
+      }
     } catch (error) {
-      return { error: error && error.message ? error.message : 'The DNS leak endpoint could not be reached' }
+      errors.push(error && error.message ? error.message : 'edns.ip-api.com could not be reached')
+    }
+    var id = String(Date.now())
+    for (var probe = 1; probe <= 3; probe++) {
+      try {
+        await withTimeout(fetch('https://' + probe + '.' + id + '.bash.ws', { cache: 'no-store' }), 4000)
+      } catch {
+        /* The hostname lookup is the measurement. */
+      }
+    }
+    try {
+      var bash = await withTimeout(fetch('https://bash.ws/dnsleak/test/' + id + '?json', { cache: 'no-store' }), 8000)
+      if (!bash.ok) return { error: errors.concat(['bash.ws returned HTTP ' + bash.status]).join(' ') }
+      var rows = await bash.json()
+      var found = null
+      if (rows && rows.length) {
+        for (var index = 0; index < rows.length; index++) {
+          if (rows[index] && rows[index].type === 'dns' && rows[index].ip) {
+            found = rows[index]
+            break
+          }
+        }
+      }
+      if (!found) return { error: errors.concat(['bash.ws returned no DNS resolver']).join(' ') }
+      return { resolverIp: found.ip, resolverCountry: found.country_name || found.country || '', resolverAsn: found.asn || '' }
+    } catch (error) {
+      errors.push(error && error.message ? error.message : 'bash.ws could not be reached')
+      return { error: errors.join(' ') }
     }
   }
 

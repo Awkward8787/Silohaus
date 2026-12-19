@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { FINGERPRINT_ENGINE_LABEL } from '../../shared/fingerprint/engine'
 
 export interface LocateInput {
   platform: NodeJS.Platform
@@ -23,34 +23,22 @@ function bundledCandidates(input: LocateInput): string[] {
 }
 
 export function browserCandidates(input: LocateInput): string[] {
-  const home = homedir()
-  const bundled = bundledCandidates(input)
-  const system =
-    input.platform === 'darwin'
-      ? [
-          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-          join(home, 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
-          '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
-        ]
-      : input.platform === 'win32'
-        ? [
-            'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-            'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-            'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-            'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'
-          ]
-        : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge']
-  return [input.configured ?? '', input.envPath ?? '', ...bundled, ...system].filter(Boolean)
+  return [input.configured ?? '', input.envPath ?? '', ...bundledCandidates(input)].filter(Boolean)
 }
 
-export function locateBrowser(input: LocateInput): { path: string; source: 'configured' | 'bundled' | 'system' } | null {
+export function missingEngineMessage(configured?: string): string {
+  if (configured) {
+    return `The browser path in Settings was not found (${configured}). Silohaus will not open Google Chrome or Edge.`
+  }
+  return `${FINGERPRINT_ENGINE_LABEL} is not installed. Silohaus will not open Google Chrome or Edge. Download the patched browser, or set its path in Settings.`
+}
+
+export function locateBrowser(input: LocateInput): { path: string; source: 'configured' | 'bundled' } | null {
   const exists = input.exists ?? existsSync
   const bundled = new Set(bundledCandidates(input))
-  const candidates = browserCandidates(input)
-  for (const candidate of candidates) {
+  for (const candidate of browserCandidates(input)) {
     if (!exists(candidate)) continue
-    const source = candidate === input.configured ? 'configured' : bundled.has(candidate) ? 'bundled' : 'system'
-    return { path: candidate, source }
+    return { path: candidate, source: bundled.has(candidate) ? 'bundled' : 'configured' }
   }
   return null
 }

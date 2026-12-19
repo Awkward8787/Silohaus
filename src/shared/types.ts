@@ -1,6 +1,6 @@
 export type OsKind = 'windows' | 'macos-intel' | 'macos-arm'
 export type ProxyProtocol = 'http' | 'https' | 'socks4' | 'socks5'
-export type WebRtcPolicy = 'ip' | 'real' | 'disable-udp'
+export type WebRtcPolicy = 'ip' | 'real' | 'disable-udp' | 'disabled'
 export type EngineBrand = 'Chrome' | 'Edge' | 'Opera' | 'Vivaldi'
 export type GeoMode = 'ip' | 'system' | 'manual'
 export type GuardMode = 'block' | 'warn'
@@ -179,7 +179,7 @@ export const DEFAULT_SETTINGS: Settings = {
   trashHours: 72,
   checkTimeoutMs: 5000,
   recheckMinutes: 5,
-  compareDirectIp: false,
+  compareDirectIp: true,
   chromiumPath: '',
   pageSize: 25,
   columns: ['status', 'name', 'proxy', 'tags', 'folder', 'launched', 'action'],

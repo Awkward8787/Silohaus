@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -43,7 +44,7 @@ function safeZipPath(root, name) {
   return join(root, ...parts)
 }
 
-/** Chrome for Testing zips contain one top folder. Move the app up to `root`. */
+/** Release archives contain one top folder. Move the browser up to `root`. */
 export async function hoistChrome(root, marker) {
   if (existsSync(join(root, marker))) return
   const entries = await readdir(root, { withFileTypes: true })
@@ -63,20 +64,32 @@ export async function hoistChrome(root, marker) {
 
 const RELEASE = 'https://github.com/adryfish/fingerprint-chromium/releases/download'
 
-export async function downloadChrome(platform, version, resourcesRoot = join('resources', 'chromium')) {
-  if (platform === 'macos') return downloadMacDmg(version, resourcesRoot)
-  if (platform === 'linux64') return downloadLinux(version, resourcesRoot)
+export function sha256Of(bytes) {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+export function assertSha256(bytes, expected, label) {
+  const hash = sha256Of(bytes)
+  if (!expected || hash !== expected) {
+    throw new Error(`SHA-256 mismatch for ${label}. Expected ${expected || '(missing)'}, got ${hash}`)
+  }
+}
+
+export async function downloadChrome(platform, version, resourcesRoot = join('resources', 'chromium'), expectedSha256) {
+  if (!expectedSha256) throw new Error(`No SHA-256 is pinned for ${platform}`)
+  if (platform === 'macos') return downloadMacDmg(version, resourcesRoot, expectedSha256)
+  if (platform === 'linux64') return downloadLinux(version, resourcesRoot, expectedSha256)
   if (platform !== 'win64') throw new Error(`Unknown fingerprint-chromium platform ${platform}`)
   const root = join(resourcesRoot, 'win64')
   const url = `${RELEASE}/${version}/ungoogled-chromium_${version}-1.1_windows_x64.zip`
-  await downloadZip(url, root, 'chrome.exe')
+  await downloadZip(url, root, 'chrome.exe', expectedSha256)
 }
 
-async function downloadZip(url, root, marker) {
+async function downloadZip(url, root, marker, expectedSha256) {
   await rm(root, { recursive: true, force: true })
   await mkdir(root, { recursive: true })
   const zipPath = join(tmpdir(), `silohaus-${marker}.zip`)
-  await saveUrl(url, zipPath)
+  await saveUrl(url, zipPath, expectedSha256, marker)
   try {
     await unzipArchive(zipPath, root)
     await hoistChrome(root, marker)
@@ -85,13 +98,13 @@ async function downloadZip(url, root, marker) {
   }
 }
 
-async function downloadLinux(version, resourcesRoot) {
+async function downloadLinux(version, resourcesRoot, expectedSha256) {
   const root = join(resourcesRoot, 'linux64')
   const url = `${RELEASE}/${version}/ungoogled-chromium-${version}-1-x86_64_linux.tar.xz`
   await rm(root, { recursive: true, force: true })
   await mkdir(root, { recursive: true })
   const archive = join(tmpdir(), `silohaus-linux-${version}.tar.xz`)
-  await saveUrl(url, archive)
+  await saveUrl(url, archive, expectedSha256, 'linux64')
   try {
     await exec('tar', ['-xJf', archive, '-C', root])
     if (existsSync(join(root, 'chrome')) || existsSync(join(root, 'chromium'))) return
@@ -108,7 +121,7 @@ async function downloadLinux(version, resourcesRoot) {
   }
 }
 
-async function downloadMacDmg(version, resourcesRoot) {
+async function downloadMacDmg(version, resourcesRoot, expectedSha256) {
   if (process.platform !== 'darwin') {
     throw new Error('The macOS fingerprint-chromium package is a DMG. Run this download on macOS.')
   }
@@ -118,7 +131,7 @@ async function downloadMacDmg(version, resourcesRoot) {
   const dmg = join(tmpdir(), `silohaus-${version}.dmg`)
   const mount = join(tmpdir(), `silohaus-mnt-${process.pid}`)
   await mkdir(mount, { recursive: true })
-  await saveUrl(`${RELEASE}/${version}/ungoogled-chromium_${version}-1.1_macos.dmg`, dmg)
+  await saveUrl(`${RELEASE}/${version}/ungoogled-chromium_${version}-1.1_macos.dmg`, dmg, expectedSha256, 'macos')
   await exec('hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-mountpoint', mount])
   try {
     const app = await findChromiumApp(mount)
@@ -154,8 +167,9 @@ async function findChromiumApp(mount) {
   throw new Error('The DMG does not contain Chromium.app')
 }
 
-async function saveUrl(url, destination) {
+async function saveUrl(url, destination, expectedSha256, label) {
   const response = await fetch(url)
   if (!response.ok || !response.body) throw new Error(`Could not download ${url}: ${response.status}`)
   await pipeline(Readable.fromWeb(response.body), createWriteStream(destination))
+  assertSha256(await readFile(destination), expectedSha256, label)
 }

@@ -47,12 +47,18 @@ export function disableSpoofingList(fp: Partial<Fingerprint>): string[] {
   return disabled
 }
 
-export function blocksUnproxiedUdp(fp: Partial<Fingerprint>): boolean {
+export function blocksUnproxiedUdp(fp: Partial<Fingerprint>, proxied = false): boolean {
+  if (proxied) return true
+  if (fp.webrtc === 'disabled' || fp.webrtc === 'disable-udp') return true
   if (fp.blockUnproxiedUdp === false || fp.webrtc === 'real') return false
   return true
 }
 
-export function fingerprintFlags(fp: Fingerprint, resolved: { timezone: string; locale: string; languages: string[] }): string[] {
+export function fingerprintFlags(
+  fp: Fingerprint,
+  resolved: { timezone: string; locale: string; languages: string[] },
+  options?: { proxied?: boolean }
+): string[] {
   const flags = [
     `--fingerprint=${engineSeed(fp)}`,
     `--fingerprint-platform=${enginePlatform(fp.os)}`,
@@ -65,11 +71,12 @@ export function fingerprintFlags(fp: Fingerprint, resolved: { timezone: string; 
   if (fp.osVersion) flags.push(`--fingerprint-platform-version=${fp.osVersion}`)
   if (fp.brandVersion) flags.push(`--fingerprint-brand-version=${fp.brandVersion}`)
   if (resolved.timezone) flags.push(`--timezone=${resolved.timezone}`)
-  const lang = resolved.locale || resolved.languages[0] || 'en-US'
-  flags.push(`--lang=${lang}`)
-  flags.push(`--accept-lang=${resolved.languages.length ? resolved.languages.join(',') : lang}`)
-  if (blocksUnproxiedUdp(fp)) {
-    flags.push('--disable-non-proxied-udp')
+  const lang = resolved.locale || resolved.languages[0]
+  if (lang) {
+    flags.push(`--lang=${lang}`)
+    flags.push(`--accept-lang=${resolved.languages.length ? resolved.languages.join(',') : lang}`)
+  }
+  if (blocksUnproxiedUdp(fp, options?.proxied)) {
     flags.push('--force-webrtc-ip-handling-policy=disable_non_proxied_udp')
   } else {
     flags.push('--force-webrtc-ip-handling-policy=default')

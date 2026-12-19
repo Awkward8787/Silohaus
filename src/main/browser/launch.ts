@@ -79,6 +79,7 @@ export async function launchChromium(input: {
   headless: boolean
   sandbox: boolean
   startUrl: string
+  apiPort?: number
 }): Promise<LaunchHandle> {
   const existing = readLock(input.lockFile)
   if (existing && pidAlive(existing.pid)) {
@@ -96,7 +97,8 @@ export async function launchChromium(input: {
     extraSwitches: input.extraSwitches,
     headless: input.headless,
     sandbox: input.sandbox,
-    startUrl: input.startUrl
+    startUrl: input.startUrl,
+    apiPort: input.apiPort
   })
   const child = spawn(input.binary, args, { stdio: 'ignore' })
   if (!child.pid) throw new Error('Chrome did not start')

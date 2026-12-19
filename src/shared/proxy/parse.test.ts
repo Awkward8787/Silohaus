@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events'
+import type { ClientRequest } from 'node:http'
+import { SocksProxyAgent } from 'socks-proxy-agent'
 import { describe, expect, it } from 'vitest'
 import { parseProxy, parseProxyList, upstreamProxyUrl } from './parse'
 
@@ -58,7 +61,30 @@ describe('parseProxy', () => {
       username: 'ada',
       password: 's ecret'
     })
-    expect(upstream).toBe('socks5://ada:s%20ecret@203.0.113.9:1080')
+    expect(upstream).toBe('socks5h://ada:s%20ecret@203.0.113.9:1080')
+    expect(upstreamProxyUrl({ protocol: 'socks4', host: '203.0.113.9', port: 1080 })).toBe('socks4a://203.0.113.9:1080')
+  })
+
+  it('does not resolve a plain HTTP hostname locally for a SOCKS upstream', async () => {
+    const looked: string[] = []
+    const lookup = (hostname: string, _options: unknown, callback: (error: Error | null, address: string, family: number) => void) => {
+      looked.push(hostname)
+      callback(new Error('lookup'), '', 0)
+    }
+    const host = 'plain-http-dns-leak.invalid'
+    const request = () => {
+      const req = new EventEmitter() as EventEmitter & { destroy: () => void }
+      req.destroy = () => undefined
+      return req as unknown as ClientRequest
+    }
+    const leaky = new SocksProxyAgent('socks5://127.0.0.1:1')
+    await leaky.connect(request(), { host, port: 80, lookup } as never).catch(() => undefined)
+    expect(looked).toContain(host)
+    looked.length = 0
+    const safe = new SocksProxyAgent(upstreamProxyUrl({ protocol: 'socks5', host: '127.0.0.1', port: 1 }))
+    const safeError = await safe.connect(request(), { host, port: 80, lookup } as never).then(() => null, (error: Error) => error)
+    expect(looked).not.toContain(host)
+    expect(String(safeError)).not.toMatch(/ENOTFOUND|lookup/)
   })
 })
 

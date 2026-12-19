@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { generateFingerprint } from '../../shared/fingerprint/generate'
 import { CdpClient } from './cdp'
 import { launchChromium } from './launch'
-import { locateBrowser } from './locate'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -18,19 +17,17 @@ afterEach(() => {
   }
 })
 
-const browser = locateBrowser({
-  platform: process.platform,
-  arch: process.arch,
-  resourcesDir: join(process.cwd(), 'resources')
-})
+const explicitBinary = [process.env.SILOHAUS_CHROMIUM, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(
+  (path) => path && existsSync(path)
+)
 
 describe('chrome launch', () => {
-  it.skipIf(!browser)('opens a window and applies the user agent over CDP', async () => {
+  it.skipIf(!explicitBinary)('opens a window when an explicit browser path is set', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'silohaus-chrome-'))
     dirs.push(dir)
     const fingerprint = generateFingerprint({ os: 'windows', seed: 'launch-check' })
     const handle = await launchChromium({
-      binary: browser!.path,
+      binary: explicitBinary!,
       userDataDir: join(dir, 'profile'),
       lockFile: join(dir, 'lock.json'),
       fingerprint,

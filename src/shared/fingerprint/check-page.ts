@@ -24,7 +24,10 @@ export interface PageConfig {
     proxy: boolean
     exitIp: string | null
     exitCountry: string | null
+    exitAsn: string | null
+    exitIsp: string | null
     directIp: string | null
+    blockUnproxiedUdp: boolean
     timezone: string | null
     userAgent: string
     platform: string
@@ -37,7 +40,17 @@ export interface PageConfig {
   hostResolverRules: string
 }
 
-export function pageConfig(fp: Fingerprint, expected: { proxy: boolean; exitIp: string | null; exitCountry?: string | null }): PageConfig {
+export function pageConfig(
+  fp: Fingerprint,
+  expected: {
+    proxy: boolean
+    exitIp: string | null
+    exitCountry?: string | null
+    exitAsn?: string | null
+    exitIsp?: string | null
+    directIp?: string | null
+  }
+): PageConfig {
   const taskbar = fp.os === 'windows' ? 40 : 32
   return {
     seed: fp.seed,
@@ -68,7 +81,10 @@ export function pageConfig(fp: Fingerprint, expected: { proxy: boolean; exitIp: 
       proxy: expected.proxy,
       exitIp: expected.exitIp,
       exitCountry: expected.exitCountry ?? null,
-      directIp: null,
+      exitAsn: expected.exitAsn ?? null,
+      exitIsp: expected.exitIsp ?? null,
+      directIp: expected.directIp ?? null,
+      blockUnproxiedUdp: blocksUnproxiedUdp(fp, expected.proxy),
       timezone: fp.timezone || null,
       userAgent: fp.userAgent,
       platform: fp.clientHints.platform,

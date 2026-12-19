@@ -78,5 +78,23 @@ describe('resolveLaunchFingerprint', () => {
     })
     expect(resolved.fingerprint.timezone).toBe('UTC')
     expect(resolved.warnings[0]).toMatch(/system timezone/)
+    expect(resolved.geoSyncBlocked).toBe(false)
+  })
+
+  it('does not copy the computer timezone or language when a proxy lookup is missing', () => {
+    const fp = generateFingerprint({ os: 'windows', seed: 'proxied-geo' })
+    fp.timezoneMode = 'ip'
+    fp.localeMode = 'ip'
+    const resolved = resolveLaunchFingerprint(fp, {
+      proxied: true,
+      systemTimezone: 'America/New_York',
+      systemLocale: 'en-US',
+      chromeVersion: CHROME_FULL_VERSION
+    })
+    expect(resolved.geoSyncBlocked).toBe(true)
+    expect(resolved.fingerprint.timezone).toBe('')
+    expect(resolved.fingerprint.locale).toBe('')
+    expect(resolved.fingerprint.timezone).not.toBe('America/New_York')
+    expect(resolved.warnings.join(' ')).toMatch(/will not be used/)
   })
 })

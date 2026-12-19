@@ -4,7 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { hoistChrome, unzipArchive } from './chromium-archive.mjs'
+import { assertSha256, hoistChrome, sha256Of, unzipArchive } from './chromium-archive.mjs'
+
+describe('archive checksum', () => {
+  it('rejects a file whose SHA-256 does not match the pin', () => {
+    const bytes = Buffer.from('fingerprint-chromium')
+    const hash = sha256Of(bytes)
+    expect(hash).toHaveLength(64)
+    expect(() => assertSha256(bytes, hash, 'sample')).not.toThrow()
+    expect(() => assertSha256(bytes, '0'.repeat(64), 'sample')).toThrow(/SHA-256 mismatch/)
+  })
+})
 
 describe('hoistChrome', () => {
   it('moves Chrome out of the archive’s top folder', async () => {

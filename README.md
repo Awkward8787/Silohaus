@@ -2,7 +2,7 @@
 
 Silohaus is a local-first desktop app for running many Chrome profiles. Each profile is a separate Chrome window with its own cookies, proxy, and fingerprint settings. There is no account and no limit on profiles or proxies.
 
-The manager is Electron. The profile windows are Chrome for Testing, or the Chrome or Edge already installed on the computer. They are not Electron windows, so the TLS stack is Chrome’s.
+The manager is Electron. Profile windows are fingerprint-chromium. Silohaus does not open the Chrome or Edge installed on the computer. They are not Electron windows, so the TLS stack is Chromium’s.
 
 Silohaus is free software under the GNU Affero General Public License v3.0. See [LICENSE](LICENSE).
 
@@ -85,7 +85,7 @@ A successful start returns `ws_endpoint`. Playwright attaches with `chromium.con
 
 `POST /api/profiles/one-time` creates a profile, starts it, and moves it to trash when it stops. `POST /api/proxies/check` accepts `{ "uuid" }` or `{ "proxy": "socks5://user:pass@host:1080" }`.
 
-The in-browser check page is `GET /fingerprint/<id>?k=<launch-key>`. It does not use the API token, and it never includes your direct IP.
+The in-browser check page is `GET /fingerprint/<id>?k=<launch-key>`. It does not use the API token. It compares DNS resolvers with the direct IP measured on this computer.
 
 ## Layout
 
@@ -93,4 +93,4 @@ Profiles, proxies, templates, extensions, trash, checks, and settings are in the
 
 ## Third-party code
 
-`proxy-chain` is Apache-2.0. Chrome for Testing is downloaded at package time from Google and is not part of this source tree. IBM Plex Sans is used under the SIL Open Font License.
+`proxy-chain` is Apache-2.0. fingerprint-chromium is downloaded at package time and checked against the SHA-256 pins in `chromium-version.json`. It is not part of this source tree. IBM Plex Sans is used under the SIL Open Font License. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

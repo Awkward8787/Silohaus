@@ -56,7 +56,7 @@ export function SettingsView({ snap, onError }: { snap: Snapshot; onError: (mess
           </label>
         </div>
         <label className="checkline"><input type="checkbox" checked={settings.compareDirectIp} onChange={(event) => patch({ compareDirectIp: event.target.checked })} /><span>Compare with the direct IP during launch checks</span></label>
-        <label className="field"><span>Chrome path</span><input value={settings.chromiumPath} placeholder="Leave blank to use bundled Chrome for Testing, then installed Chrome or Edge" onChange={(event) => patch({ chromiumPath: event.target.value })} /></label>
+        <label className="field"><span>Chrome path</span><input value={settings.chromiumPath} placeholder="Leave blank to use bundled fingerprint-chromium. Chrome and Edge are not used." onChange={(event) => patch({ chromiumPath: event.target.value })} /></label>
         <label className="checkline"><input type="checkbox" checked={settings.apiEnabled} onChange={(event) => patch({ apiEnabled: event.target.checked })} /><span>Local API on 127.0.0.1</span></label>
         <label className="field"><span>Port</span><input type="number" value={settings.apiPort} onChange={(event) => patch({ apiPort: Number(event.target.value) })} /></label>
         <label className="field"><span>API token</span><input readOnly value={token} /></label>

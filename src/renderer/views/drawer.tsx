@@ -196,8 +196,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
               <label className="checkline"><input type="checkbox" checked={fp.spoofAudio !== false} onChange={(event) => patchFp({ spoofAudio: event.target.checked })} /><span>Spoof audio</span></label>
               <label className="checkline"><input type="checkbox" checked={fp.spoofFonts !== false} onChange={(event) => patchFp({ spoofFonts: event.target.checked })} /><span>Spoof fonts</span></label>
               <label className="checkline"><input type="checkbox" checked={fp.spoofClientRects !== false} onChange={(event) => patchFp({ spoofClientRects: event.target.checked })} /><span>Spoof ClientRects</span></label>
-              <label className="checkline"><input type="checkbox" checked={fp.blockUnproxiedUdp !== false} onChange={(event) => patchFp({ blockUnproxiedUdp: event.target.checked, webrtc: event.target.checked ? 'disable-udp' : 'real' })} /><span>Block unproxied UDP so WebRTC cannot use this computer’s real IP</span></label>
-              <p className="help">Unchecked surfaces are passed as --disable-spoofing and report the real value.</p>
+              <p className="help">Unchecked surfaces are passed as --disable-spoofing and report the real value. A proxy always blocks unproxied UDP.</p>
               <p className="help">Fonts follow the {fp.os} set ({fp.fonts.length} families). Media devices: {fp.videoIn} camera, {fp.audioIn} microphone, {fp.audioOut} speaker.</p>
               <div className="row2">
                 <label className="field"><span>Cameras</span><input type="number" min={0} max={5} value={fp.videoIn} onChange={(event) => patchFp({ videoIn: Number(event.target.value) })} /></label>
@@ -288,10 +287,9 @@ function ModeFields({ draft, patchFp }: { draft: ProfileDraft; patchFp: (partial
         </div>
       ) : null}
       <label className="field"><span>WebRTC</span>
-        <select value={fp.webrtc} onChange={(event) => patchFp({ webrtc: event.target.value as Fingerprint['webrtc'] })}>
-          <option value="ip">Replace local addresses with the proxy IP</option>
-          <option value="real">Real network</option>
-          <option value="disable-udp">Disable unproxied UDP</option>
+        <select value={fp.webrtc === 'disabled' ? 'disabled' : 'disable-udp'} onChange={(event) => patchFp({ webrtc: event.target.value as Fingerprint['webrtc'], blockUnproxiedUdp: true })}>
+          <option value="disable-udp">Altered / Proxied UDP only</option>
+          <option value="disabled">Disabled / Strict</option>
         </select>
       </label>
     </>

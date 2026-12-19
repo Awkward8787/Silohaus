@@ -19,6 +19,15 @@ describe('DNS leak verdict', () => {
     expect(judgeDnsLeak({ observation: parsed, exitIp: '198.51.100.1', exitCountry: 'DE', directIp: '3.239.157.31' }).verdict).toBe('leak')
     expect(judgeDnsLeak({ observation: parsed, exitIp: '198.51.100.1', exitCountry: 'US', directIp: '203.0.113.4' }).verdict).toBe('pass')
     expect(judgeDnsLeak({ observation: parsed, exitIp: '198.51.100.1', exitCountry: 'DE', directIp: '203.0.113.4' }).verdict).toBe('warning')
+    expect(
+      judgeDnsLeak({
+        observation: parsed,
+        exitIp: '198.51.100.1',
+        exitCountry: 'US',
+        exitIsp: 'Comcast',
+        directIp: '203.0.113.4'
+      }).verdict
+    ).toBe('warning')
   })
 
   it('does not call an unreachable endpoint a pass', async () => {

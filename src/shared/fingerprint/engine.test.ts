@@ -32,8 +32,13 @@ describe('fingerprint-chromium flags', () => {
     expect(flags).toContain('--timezone=Europe/Berlin')
     expect(flags).toContain('--lang=de-DE')
     expect(flags).toContain('--accept-lang=de-DE,de')
-    expect(flags).toContain('--disable-non-proxied-udp')
+    expect(flags).toContain('--force-webrtc-ip-handling-policy=disable_non_proxied_udp')
+    expect(flags).not.toContain('--disable-non-proxied-udp')
     expect(flags.some((flag) => flag.startsWith('--disable-spoofing='))).toBe(false)
+    fp.blockUnproxiedUdp = false
+    fp.webrtc = 'real'
+    const locked = fingerprintFlags(fp, { timezone: 'UTC', locale: 'en-US', languages: ['en-US'] }, { proxied: true })
+    expect(locked).toContain('--force-webrtc-ip-handling-policy=disable_non_proxied_udp')
   })
 
   it('maps real surfaces to --disable-spoofing and leaves UDP open when protection is off', () => {

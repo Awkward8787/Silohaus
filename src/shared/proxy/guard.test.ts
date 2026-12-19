@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decideGuard } from './guard'
+import { decideGuard, launchGate } from './guard'
 
 const base = {
   globalRequired: true,
@@ -30,5 +30,8 @@ describe('decideGuard', () => {
   it('does nothing when the global guard is off and the profile inherits it', () => {
     expect(decideGuard({ ...base, globalRequired: false, checkOk: false }).action).toBe('allow')
     expect(decideGuard({ ...base, globalRequired: false, profileOverride: 'on', checkOk: false }).action).toBe('block')
+    expect(launchGate({ ...base, dnsVerdict: 'leak', dnsDetail: 'Resolver is this computer.' }).action).toBe('block')
+    expect(launchGate({ ...base, globalMode: 'warn', dnsVerdict: 'leak', launchAnyway: false }).action).toBe('confirm')
+    expect(launchGate({ ...base, dnsVerdict: 'warning' }).action).toBe('allow')
   })
 })
