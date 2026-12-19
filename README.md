@@ -63,7 +63,7 @@ Installers are unsigned. macOS Gatekeeper asks you to open the app from the Find
 GitHub Actions:
 
 - `.github/workflows/ci.yml` runs lint, typecheck, tests, and the production bundle on every pull request.
-- `.github/workflows/build-installers.yml` runs on a push to `main`, from the Actions tab, or on a pull request labeled `build-installers`. The Mac job uploads `Silohaus-Mac` (dmg and zip). The Windows job uploads `Silohaus-Windows` (NSIS exe).
+- `.github/workflows/build-installers.yml` runs on a push to `main`, from the Actions tab, and on pull requests. The Mac job uploads `Silohaus-Mac` (arm64 and x64 dmg and zip). The Windows job uploads `Silohaus-Windows` (NSIS exe). Each installer contains only the Chrome build for that architecture.
 
 ```bash
 npm run dist:mac
