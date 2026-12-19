@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { pageConfig, renderCheckPage } from '../../src/shared/fingerprint/check-page'
+import { pageConfig, renderCheckConfigScript, renderCheckPage } from '../../src/shared/fingerprint/check-page'
 import { generateFingerprint } from '../../src/shared/fingerprint/generate'
 
 const source = readFileSync(new URL('./engine.js', import.meta.url), 'utf8')
@@ -72,6 +72,25 @@ describe('check page audit', () => {
       { ...open.expected, proxy: true, webrtc: 'real', blockUnproxiedUdp: false }
     )
     expect(openResult.checks.find((check) => check.id === 'webrtc')?.status).toBe('fail')
+    const extensionLocal = engine.evaluateAudit(
+      {
+        ...passingReadings(fp, '203.0.113.9'),
+        origin: 'chrome-extension://pdomkaekmggflimalhioabnifliapbgd',
+        candidates: ['candidate:1 1 UDP 1 172.30.0.4 50000 typ host']
+      },
+      blocked.expected
+    )
+    expect(extensionLocal.checks.find((check) => check.id === 'webrtc')?.status).toBe('pass')
+    expect(extensionLocal.checks.find((check) => check.id === 'webrtc')?.detail).toMatch(/Extension-origin local candidates are ignored/)
+    const extensionPublic = engine.evaluateAudit(
+      {
+        ...passingReadings(fp, '203.0.113.9'),
+        origin: 'chrome-extension://pdomkaekmggflimalhioabnifliapbgd',
+        candidates: ['candidate:1 1 UDP 1 8.8.8.8 9 typ srflx']
+      },
+      blocked.expected
+    )
+    expect(extensionPublic.checks.find((check) => check.id === 'webrtc')?.status).toBe('fail')
   })
 
   it('turns a same-country DNS provider mismatch into a warning verdict', () => {
@@ -97,7 +116,17 @@ describe('check page audit', () => {
     expect(checkSource).toContain('https://bash.ws/dnsleak/test/')
     expect(checkSource).toContain('https://edns.ip-api.com/json')
     expect(source).not.toContain('applyFingerprint')
-    const html = renderCheckPage(config, '/* engine */', '/* check */')
-    expect(html).toContain('198.51.100.8')
+    const html = renderCheckPage({ ...config, engineLabel: 'Chromium 148.0.7778.215' })
+    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+    expect(scripts.length).toBeGreaterThan(0)
+    for (const script of scripts) {
+      expect(script[1]).toMatch(/\bsrc=/)
+      expect(script[2].trim()).toBe('')
+    }
+    expect(html).toContain('src="config.js"')
+    expect(html).toContain('src="engine.js"')
+    expect(html).toContain('src="check.js"')
+    expect(html).toContain('Chromium 148.0.7778.215')
+    expect(renderCheckConfigScript({ ...config, engineLabel: 'Chromium 148.0.7778.215' })).toContain('Chromium 148.0.7778.215')
   })
 })

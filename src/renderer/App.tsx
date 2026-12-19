@@ -28,6 +28,14 @@ export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const showError = useCallback((message: string | null) => {
+    setError(message)
+    if (message) setNotice(null)
+  }, [])
+  const showNotice = useCallback((message: string | null) => {
+    setNotice(message)
+    if (message) setError(null)
+  }, [])
   const [theme, setTheme] = useState<ThemePreference>('system')
 
   const reload = useCallback(async () => {
@@ -40,12 +48,12 @@ export function App() {
   useEffect(() => {
     if (!window.silohaus) return
     let stop = () => undefined as void
-    reload().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not load Silohaus'))
+    reload().catch((reason: unknown) => showError(reason instanceof Error ? reason.message : 'Could not load Silohaus'))
     stop = backend().onEvent(() => {
       reload().catch(() => undefined)
     })
     return () => stop()
-  }, [reload])
+  }, [reload, showError])
 
   useTheme(theme)
 
@@ -83,13 +91,13 @@ export function App() {
         {error ? <div className="banner bad" role="alert">{error}</div> : null}
         {snap?.apiError ? <div className="banner bad">Local API: {snap.apiError}</div> : null}
         {!snap ? <p className="empty">Loading the local library…</p> : null}
-        {snap && route === 'profiles' ? <ProfilesView snap={snap} onError={setError} onNotice={setNotice} /> : null}
-        {snap && route === 'proxies' ? <ProxiesView snap={snap} onError={setError} onNotice={setNotice} /> : null}
-        {snap && route === 'templates' ? <TemplatesView snap={snap} onError={setError} /> : null}
-        {snap && route === 'extensions' ? <ExtensionsView snap={snap} onError={setError} /> : null}
-        {snap && route === 'trash' ? <TrashView snap={snap} onError={setError} /> : null}
-        {snap && route === 'check' ? <CheckView snap={snap} onError={setError} /> : null}
-        {snap && route === 'settings' ? <SettingsView snap={snap} onError={setError} /> : null}
+        {snap && route === 'profiles' ? <ProfilesView snap={snap} onError={showError} onNotice={showNotice} /> : null}
+        {snap && route === 'proxies' ? <ProxiesView snap={snap} onError={showError} onNotice={showNotice} /> : null}
+        {snap && route === 'templates' ? <TemplatesView snap={snap} onError={showError} /> : null}
+        {snap && route === 'extensions' ? <ExtensionsView snap={snap} onError={showError} /> : null}
+        {snap && route === 'trash' ? <TrashView snap={snap} onError={showError} /> : null}
+        {snap && route === 'check' ? <CheckView snap={snap} onError={showError} /> : null}
+        {snap && route === 'settings' ? <SettingsView snap={snap} onError={showError} /> : null}
       </section>
     </div>
   )

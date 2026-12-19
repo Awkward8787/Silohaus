@@ -51,6 +51,7 @@ export function pageConfig(
     exitAsn?: string | null
     exitIsp?: string | null
     directIp?: string | null
+    engineLabel?: string | null
   }
 ): PageConfig {
   const taskbar = fp.os === 'windows' ? 40 : 32
@@ -95,19 +96,23 @@ export function pageConfig(
       brand: fp.brand || 'Chrome',
       webrtc: fp.webrtc
     },
-    engineLabel: FINGERPRINT_ENGINE_LABEL,
+    engineLabel: expected.engineLabel || FINGERPRINT_ENGINE_LABEL,
     fingerprintSeed: engineSeed(fp),
     blockUnproxiedUdp: blocksUnproxiedUdp(fp),
     hostResolverRules: expected.proxy ? HOST_RESOLVER_RULES : ''
   }
 }
 
+export function renderCheckConfigScript(config: PageConfig): string {
+  const json = JSON.stringify(config).replaceAll('<', '\\u003c')
+  return `window.__SILOHAUS_CHECK__ = ${json};\n`
+}
+
 function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-export function renderCheckPage(config: PageConfig, engineSource: string, checkSource: string): string {
-  const json = JSON.stringify(config).replace(/</g, '\\u003c')
+export function renderCheckPage(config: PageConfig): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -134,13 +139,13 @@ export function renderCheckPage(config: PageConfig, engineSource: string, checkS
 <body>
   <main>
     <h1>Proxy and fingerprint</h1>
-    <p class="lede">These readings come from this browser window. Engine ${escapeHtml(config.engineLabel)}. Seed ${config.fingerprintSeed}. Unproxied UDP ${config.blockUnproxiedUdp ? 'blocked' : 'allowed'}. ${config.hostResolverRules ? `DNS host rules: ${escapeHtml(config.hostResolverRules)}.` : 'No proxy host-rule lock on this window.'}</p>
+    <p class="lede" id="lede">These readings come from this browser window. Engine ${escapeHtml(config.engineLabel)}. Seed ${config.fingerprintSeed}.</p>
     <section id="summary" class="summary incomplete">Checking this window…</section>
     <section id="checks"></section>
   </main>
-  <script>globalThis.__SILOHAUS_CONFIG = ${json};</script>
-  <script>${engineSource}</script>
-  <script>${checkSource}</script>
+  <script src="config.js"></script>
+  <script src="engine.js"></script>
+  <script src="check.js"></script>
 </body>
 </html>`
 }

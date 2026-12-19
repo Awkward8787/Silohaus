@@ -57,7 +57,8 @@ describe('engine user agent', () => {
     const reduced = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36'
     expect(userAgentMatches(reduced, fp)).toBe(true)
     expect(userAgentMatches(reduced.replace('Safari/537.36', 'Safari/537.36 Edg/148.0.0.0'), { ...fp, brand: 'Edge' })).toBe(true)
-    expect(userAgentMatches(reduced.replace('Safari/537.36', 'Safari/537.36 OPR/118.0.0.0'), { ...fp, brand: 'Opera' })).toBe(true)
+    expect(userAgentMatches(reduced, { ...fp, brand: 'Opera' })).toBe(true)
+    expect(userAgentMatches(reduced, { ...fp, brand: 'Vivaldi' })).toBe(true)
     expect(userAgentMatches('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36', fp)).toBe(false)
   })
 })

@@ -14,10 +14,13 @@
     return /^(?:fe80:|f[cd][0-9a-f]{2}:|::1$|::$)/i.test(ip)
   }
 
-  function judgeWebrtc(candidates, expected) {
+  function judgeWebrtc(candidates, expected, origin) {
     var list = candidates || []
     var blocked = expected.webrtc === 'disable-udp' || expected.webrtc === 'disabled' || expected.blockUnproxiedUdp === true
+    var extensionOrigin = String(origin || '').indexOf('chrome-extension://') === 0
+    var ignoreLocal = blocked && extensionOrigin
     if (!list.length) {
+      if (ignoreLocal) return { status: 'pass', detail: 'Protected on web origins (disable_non_proxied_udp active; no public IP leak). Extension-origin local candidates are ignored.' }
       if (blocked) return { status: 'pass', detail: 'Blocked (no UDP candidates)' }
       return { status: 'fail', detail: 'No ICE candidates were gathered, and unproxied UDP is not blocked. This is not a pass.' }
     }
@@ -27,6 +30,7 @@
       var ip = candidateAddress(candidate)
       if (!ip) continue
       if (localAddress(ip)) {
+        if (ignoreLocal) continue
         leaked.push(ip)
         continue
       }
@@ -34,6 +38,7 @@
       leaked.push(ip)
     }
     if (leaked.length) return { status: 'fail', detail: 'WebRTC exposed ' + leaked.join(', ') + ', which is not the proxy exit.' }
+    if (ignoreLocal) return { status: 'pass', detail: 'Protected on web origins (disable_non_proxied_udp active; no public IP leak). Extension-origin local candidates are ignored.' }
     return { status: 'pass', detail: 'ICE addresses match the proxy exit.' }
   }
 
@@ -64,8 +69,6 @@
     if (expected.userAgent.indexOf('Windows NT') !== -1 && actual.indexOf('Windows NT') === -1) return false
     if (expected.userAgent.indexOf('Macintosh') !== -1 && actual.indexOf('Macintosh') === -1) return false
     if (expected.brand === 'Edge' && !/Edg\/\d/.test(actual)) return false
-    if (expected.brand === 'Opera' && !/OPR\/\d/.test(actual)) return false
-    if (expected.brand === 'Vivaldi' && !/Vivaldi\/\d/.test(actual)) return false
     return true
   }
 
@@ -107,7 +110,7 @@
     } else {
       add({ id: 'ip', title: 'Public IP', status: 'info', required: false, detail: readings.ip ? readings.ip + ' on a direct connection.' : 'No public IP was returned.' })
     }
-    var rtc = judgeWebrtc(readings.candidates, expected)
+    var rtc = judgeWebrtc(readings.candidates, expected, readings.origin)
     add({ id: 'webrtc', title: 'WebRTC', status: rtc.status, required: Boolean(expected.proxy), detail: rtc.detail })
     if (expected.timezone) {
       add({

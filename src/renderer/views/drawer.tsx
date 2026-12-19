@@ -30,6 +30,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
     })
   }, [profileId])
 
+  const drawerReady = draft !== null
   useEffect(() => {
     const root = dialogRef.current
     if (!root) return
@@ -53,7 +54,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
     }
     root.addEventListener('keydown', onKey)
     return () => root.removeEventListener('keydown', onKey)
-  }, [onClose, tab, draft])
+  }, [onClose, profileId, drawerReady])
 
   if (!draft) return null
   const fp = draft.fingerprint
@@ -187,11 +188,9 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
               </div>
               <div className="row2">
                 <label className="field"><span>Brand</span>
-                  <select value={fp.brand || 'Chrome'} onChange={(event) => patchFp({ brand: event.target.value as Fingerprint['brand'] })}>
+                  <select value={fp.brand === 'Edge' ? 'Edge' : 'Chrome'} onChange={(event) => patchFp({ brand: event.target.value === 'Edge' ? 'Edge' : 'Chrome' })}>
                     <option>Chrome</option>
                     <option>Edge</option>
-                    <option>Opera</option>
-                    <option>Vivaldi</option>
                   </select>
                 </label>
                 <label className="field"><span>Brand version</span><input value={fp.brandVersion || ''} onChange={(event) => patchFp({ brandVersion: event.target.value })} /></label>
@@ -218,7 +217,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
           ) : null}
           {tab === 'Storage' ? (
             <>
-              <p className="help">Storage stays in this profile’s folder. Turning cookies or saved passwords off asks Chrome to block them. History and service workers remain in the folder either way.</p>
+              <p className="help">Cookies and saved passwords can be turned off for this profile. Other site data stays in the profile folder.</p>
               {(['cookies', 'passwords'] as const).map((key) => (
                 <label key={key} className="checkline">
                   <input type="checkbox" checked={draft.storage[key]} onChange={(event) => patch({ storage: { ...draft.storage, [key]: event.target.checked } })} />

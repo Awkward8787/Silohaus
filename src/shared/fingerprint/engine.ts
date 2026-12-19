@@ -62,7 +62,7 @@ export function fingerprintFlags(
   const flags = [
     `--fingerprint=${engineSeed(fp)}`,
     `--fingerprint-platform=${enginePlatform(fp.os)}`,
-    `--fingerprint-brand=${fp.brand || 'Chrome'}`,
+    `--fingerprint-brand=${fp.brand === 'Edge' ? 'Edge' : 'Chrome'}`,
     `--fingerprint-hardware-concurrency=${fp.cores}`,
     `--fingerprint-screen-width=${fp.screen.width}`,
     `--fingerprint-screen-height=${fp.screen.height}`,

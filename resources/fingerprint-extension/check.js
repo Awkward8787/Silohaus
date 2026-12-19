@@ -1,5 +1,5 @@
 (function () {
-  var config = globalThis.__SILOHAUS_CONFIG || { expected: {} }
+  var config = globalThis.__SILOHAUS_CHECK__ || globalThis.__SILOHAUS_CONFIG || { expected: {} }
 
   function withTimeout(promise, ms) {
     return Promise.race([
@@ -119,8 +119,13 @@
     }
     var hints = navigator.userAgentData
     var dns = await dnsLeak()
+    var lede = document.getElementById('lede')
+    if (lede) {
+      lede.textContent = 'These readings come from this browser window. Engine ' + (config.engineLabel || 'unknown') + '. Seed ' + (config.fingerprintSeed || '') + '.'
+    }
     var readings = {
       ip: network.ip,
+      origin: globalThis.location ? globalThis.location.origin : '',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       userAgent: navigator.userAgent,
       platform: hints ? hints.platform : '',

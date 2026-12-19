@@ -81,8 +81,6 @@ export function userAgentMatches(actual: string, expected: { userAgent: string; 
   if (expected.userAgent.includes('Windows NT') && !actual.includes('Windows NT')) return false
   if (expected.userAgent.includes('Macintosh') && !actual.includes('Macintosh')) return false
   if (expected.brand === 'Edge' && !/Edg\/\d/.test(actual)) return false
-  if (expected.brand === 'Opera' && !/OPR\/\d/.test(actual)) return false
-  if (expected.brand === 'Vivaldi' && !/Vivaldi\/\d/.test(actual)) return false
   return true
 }
 

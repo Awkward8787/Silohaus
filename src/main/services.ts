@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { routeApi } from '../shared/api/route'
 import type { LaunchResponse, ProfileDraft, ProfileListItem, SilohausApi, Snapshot } from '../shared/bridge'
@@ -314,7 +314,8 @@ export function createBackend(options: {
       exitCountry: check?.country ?? null,
       exitAsn: check?.asn ?? null,
       exitIsp: check?.isp ?? null,
-      directIp: ownIp
+      directIp: ownIp,
+      engineLabel: engineReport.label
     })
     stageExtension(options.extensionSource, paths.extensionDir, config)
     const extensionPaths = [paths.extensionDir]
@@ -682,10 +683,9 @@ export function createBackend(options: {
                 exitCountry: session.country,
                 exitAsn: session.exitAsn,
                 exitIsp: session.exitIsp,
-                directIp: session.directIp
-              }),
-              readFileSync(join(options.extensionSource, 'engine.js'), 'utf8'),
-              readFileSync(join(options.extensionSource, 'check.js'), 'utf8')
+                directIp: session.directIp,
+                engineLabel: engineReport.label
+              })
             )
             return { status: 200, html }
           }

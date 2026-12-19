@@ -100,7 +100,7 @@ export function ProfilesView({ snap, onError, onNotice }: { snap: Snapshot; onEr
         }}>
           <option value="created:desc">Newest</option>
           <option value="created:asc">Oldest</option>
-          <option value="name:asc">Name A–Z</option>
+          <option value="name:asc">Name A-Z</option>
           <option value="launched:desc">Last launch</option>
         </select>
         <button className="btn-quiet" type="button" onClick={() => setColumnsOpen((open) => !open)}>Columns</button>
