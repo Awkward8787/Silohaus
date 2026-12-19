@@ -10,7 +10,11 @@ import { locateBrowser } from './locate'
 const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    } catch {
+      // A Chrome child can keep the profile directory open after the parent exits.
+    }
   }
 })
 
@@ -55,6 +59,7 @@ describe('chrome launch', () => {
     } finally {
       client.close()
       await handle.stop(true)
+      await new Promise((resolve) => setTimeout(resolve, 200))
     }
   })
 })
