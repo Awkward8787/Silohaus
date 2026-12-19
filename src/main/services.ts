@@ -327,7 +327,7 @@ export function createBackend(options: {
     writeProfileFiles(paths.userDataDir, profile.storage.bookmarks ? profile.bookmarks : [], profile.storage, Boolean(parsed))
     const key = randomBytes(16).toString('hex')
     const urls = [
-      ...(profile.openCheck ? [checkExtensionUrl(paths.extensionDir)] : []),
+      ...(profile.openCheck ? [checkExtensionUrl()] : []),
       ...profile.startPages
     ]
     try {
