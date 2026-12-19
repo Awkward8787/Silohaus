@@ -8,7 +8,7 @@ function ProxyDot({ check }: { check: Snapshot['proxies'][number]['check'] }) {
   return <span className="status"><i className={`dot ${kind}`} />{freshnessLabel(kind)}</span>
 }
 
-export function ProxiesView({ snap, onError }: { snap: Snapshot; onError: (message: string | null) => void }) {
+export function ProxiesView({ snap, onError, onNotice }: { snap: Snapshot; onError: (message: string | null) => void; onNotice: (message: string | null) => void }) {
   const [raw, setRaw] = useState('')
   const [name, setName] = useState('')
   const [changeIpUrl, setChangeIpUrl] = useState('')
@@ -44,7 +44,10 @@ export function ProxiesView({ snap, onError }: { snap: Snapshot; onError: (messa
         <label className="field"><span>Change-IP URL</span><input value={changeIpUrl} onChange={(event) => setChangeIpUrl(event.target.value)} /></label>
         <button className="btn" type="button" onClick={() => void add()}>Save proxy</button>
         <label className="field"><span>Bulk import, one proxy per line</span><textarea rows={5} value={bulk} onChange={(event) => setBulk(event.target.value)} /></label>
-        <button className="btn-quiet" type="button" onClick={() => void backend().importProxies(bulk, 'Imported').then((result) => onError(result.errors.join(' ') || `Added ${result.added}`))}>Import</button>
+        <button className="btn-quiet" type="button" onClick={() => void backend().importProxies(bulk, 'Imported').then((result) => {
+          if (result.errors.length) onError(result.errors.join(' '))
+          else onNotice(`Added ${result.added}`)
+        })}>Import</button>
         <label className="checkline"><input type="checkbox" checked={compare} onChange={(event) => setCompare(event.target.checked)} /><span>Fail the check when the exit IP matches this computer’s direct IP</span></label>
       </div>
       <div className="table-wrap">
@@ -57,12 +60,15 @@ export function ProxiesView({ snap, onError }: { snap: Snapshot; onError: (messa
                 <td><ProxyDot check={proxy.check} /></td>
                 <td>{proxy.name}</td>
                 <td>{proxy.protocol}://{proxy.host}:{proxy.port}</td>
-                <td>{proxy.check?.ok ? `${proxy.check.exitIp ?? ''} ${proxy.check.country ?? ''} ${proxy.check.latencyMs ?? ''} ms` : proxy.check?.failureDetail ?? '—'}</td>
+                <td>{proxy.check?.ok ? `${proxy.check.exitIp ?? ''} ${proxy.check.country ?? ''} ${proxy.check.latencyMs ?? ''} ms` : proxy.check?.failureDetail ?? 'None'}</td>
                 <td>{proxy.usage}</td>
                 <td className="actions">
                   <button className="btn-quiet" type="button" onClick={() => void backend().checkProxies([proxy.id], compare)}>Check</button>
                   {proxy.changeIpUrl ? <button className="btn-quiet" type="button" onClick={() => void backend().changeIp(proxy.id)}>Change IP</button> : null}
-                  <button className="btn-danger" type="button" onClick={() => void backend().deleteProxies([proxy.id])}>Delete</button>
+                  <button className="btn-danger" type="button" onClick={() => {
+                    if (!window.confirm(`Delete ${proxy.name}? Saved profiles that use it will keep the assignment until you choose another proxy.`)) return
+                    void backend().deleteProxies([proxy.id])
+                  }}>Delete</button>
                 </td>
               </tr>
             ))}

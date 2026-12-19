@@ -32,6 +32,8 @@ export interface PageConfig {
     userAgent: string
     platform: string
     webglRenderer: string
+    spoofGpu: boolean
+    brand: string
     webrtc: Fingerprint['webrtc']
   }
   engineLabel: string
@@ -89,6 +91,8 @@ export function pageConfig(
       userAgent: fp.userAgent,
       platform: fp.clientHints.platform,
       webglRenderer: fp.webglRenderer,
+      spoofGpu: fp.spoofGpu !== false,
+      brand: fp.brand || 'Chrome',
       webrtc: fp.webrtc
     },
     engineLabel: FINGERPRINT_ENGINE_LABEL,

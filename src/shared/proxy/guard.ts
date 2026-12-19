@@ -37,15 +37,21 @@ export function decideGuard(input: GuardInput): GuardDecision {
   return { action: 'allow' }
 }
 
-export function launchGate(input: GuardInput & { dnsVerdict?: string | null; dnsDetail?: string }): GuardDecision {
-  if (input.dnsVerdict === 'leak') {
-    return decideGuard({
-      ...input,
-      checkOk: false,
-      checkDetail: input.dnsDetail || 'DNS resolved through this computer, not the proxy.'
-    })
-  }
-  return decideGuard(input)
+const DNS_STOPS_LAUNCH = new Set(['leak', 'warning', 'unreachable'])
+
+export function launchGate(input: GuardInput & { dnsVerdict?: string | null; dnsDetail?: string; checkThrew?: boolean }): GuardDecision {
+  const dnsStops = Boolean(input.dnsVerdict && DNS_STOPS_LAUNCH.has(input.dnsVerdict))
+  const thrown = input.checkThrew === true
+  if (!dnsStops && !thrown) return decideGuard(input)
+  const detail =
+    input.dnsDetail ||
+    input.checkDetail ||
+    (thrown ? 'The proxy check did not finish, so this is not a pass.' : 'The DNS check did not pass.')
+  return decideGuard({
+    ...input,
+    checkOk: false,
+    checkDetail: detail
+  })
 }
 
 function finish(mode: GuardMode, launchAnyway: boolean, message: string): GuardDecision {

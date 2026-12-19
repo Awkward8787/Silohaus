@@ -2,15 +2,23 @@
   var PRIVATE_IP = /^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|169\.254\.\d{1,3}\.\d{1,3})$/
 
   function candidateAddress(candidate) {
-    var match = String(candidate).match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/)
-    return match ? match[1] : ''
+    var text = String(candidate)
+    var v4 = text.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/)
+    if (v4) return v4[1]
+    var v6 = text.match(/\b((?:[0-9a-f]{1,4}:){2,7}[0-9a-f:]*)\b/i)
+    return v6 ? v6[1] : ''
+  }
+
+  function localAddress(ip) {
+    if (PRIVATE_IP.test(ip)) return true
+    return /^(?:fe80:|f[cd][0-9a-f]{2}:|::1$|::$)/i.test(ip)
   }
 
   function judgeWebrtc(candidates, expected) {
     var list = candidates || []
     var blocked = expected.webrtc === 'disable-udp' || expected.webrtc === 'disabled' || expected.blockUnproxiedUdp === true
     if (!list.length) {
-      if (blocked) return { status: 'pass', detail: 'No ICE candidates. Unproxied UDP is blocked.' }
+      if (blocked) return { status: 'pass', detail: 'Blocked (no UDP candidates)' }
       return { status: 'fail', detail: 'No ICE candidates were gathered, and unproxied UDP is not blocked. This is not a pass.' }
     }
     var leaked = []
@@ -18,7 +26,7 @@
       var candidate = String(list[i])
       var ip = candidateAddress(candidate)
       if (!ip) continue
-      if (PRIVATE_IP.test(ip) || /\b(?:fe80:|fd[0-9a-f]{2}:|fc[0-9a-f]{2}:)/i.test(candidate)) {
+      if (localAddress(ip)) {
         leaked.push(ip)
         continue
       }
@@ -38,13 +46,26 @@
     return names[first] || first
   }
 
-  function providerMismatch(reading, expected) {
+  function providerConfirmed(reading, expected) {
     var left = String(reading.resolverAsn || '').toLowerCase()
-    var right = String(expected.exitAsn || '') + ' ' + String(expected.exitIsp || '')
-    right = right.toLowerCase().trim()
-    if (!left || !right) return false
-    if (expected.exitIsp && left.indexOf(String(expected.exitIsp).toLowerCase()) !== -1) return false
-    if (expected.exitAsn && left.indexOf(String(expected.exitAsn).toLowerCase()) !== -1) return false
+    var isp = String(expected.exitIsp || '').toLowerCase()
+    var asn = String(expected.exitAsn || '').toLowerCase()
+    if (!left || (!isp && !asn)) return false
+    if (isp && left.indexOf(isp) !== -1) return true
+    if (asn && left.indexOf(asn) !== -1) return true
+    return false
+  }
+
+  function userAgentOk(actual, expected) {
+    if (!actual || !expected.userAgent) return false
+    var majorMatch = String(expected.userAgent).match(/Chrome\/(\d+)/)
+    var major = majorMatch ? majorMatch[1] : ''
+    if (!major || actual.indexOf('Chrome/' + major + '.') === -1) return false
+    if (expected.userAgent.indexOf('Windows NT') !== -1 && actual.indexOf('Windows NT') === -1) return false
+    if (expected.userAgent.indexOf('Macintosh') !== -1 && actual.indexOf('Macintosh') === -1) return false
+    if (expected.brand === 'Edge' && !/Edg\/\d/.test(actual)) return false
+    if (expected.brand === 'Opera' && !/OPR\/\d/.test(actual)) return false
+    if (expected.brand === 'Vivaldi' && !/Vivaldi\/\d/.test(actual)) return false
     return true
   }
 
@@ -64,10 +85,10 @@
     var resolverCountry = normalizeCountry(reading.resolverCountry)
     var exitCountry = normalizeCountry(expected.exitCountry)
     if (resolverCountry && exitCountry && resolverCountry === exitCountry) {
-      if (providerMismatch(reading, expected)) {
-        return { verdict: 'warning', detail: 'Resolver ' + reading.resolverIp + ' is in the proxy country, but the provider does not match. This is not a pass.' }
+      if (!providerConfirmed(reading, expected)) {
+        return { verdict: 'warning', detail: 'Resolver ' + reading.resolverIp + ' is in the proxy country, but the provider is not confirmed. This is not a pass.' }
       }
-      return { verdict: 'pass', detail: 'Resolver ' + reading.resolverIp + ' (' + reading.resolverCountry + ') matches the proxy country.' }
+      return { verdict: 'pass', detail: 'Resolver ' + reading.resolverIp + ' (' + reading.resolverCountry + ') matches the proxy country and provider.' }
     }
     if (resolverCountry && exitCountry) {
       return { verdict: 'warning', detail: 'Resolver ' + reading.resolverIp + ' is in ' + reading.resolverCountry + ', while the proxy exit is ' + expected.exitCountry + '.' }
@@ -97,9 +118,15 @@
         detail: 'Browser ' + (readings.timezone || 'unknown') + '. Expected ' + expected.timezone + '.'
       })
     }
-    add({ id: 'ua', title: 'User agent', status: readings.userAgent === expected.userAgent ? 'pass' : 'fail', required: true, detail: readings.userAgent || 'Missing' })
+    add({ id: 'ua', title: 'User agent', status: userAgentOk(readings.userAgent, expected) ? 'pass' : 'fail', required: true, detail: readings.userAgent || 'Missing' })
     add({ id: 'hints', title: 'Client hints', status: readings.platform === expected.platform ? 'pass' : 'fail', required: true, detail: readings.platform || 'Missing platform' })
-    add({ id: 'webgl', title: 'WebGL', status: readings.webglRenderer === expected.webglRenderer ? 'pass' : 'fail', required: true, detail: readings.webglRenderer || 'Missing renderer' })
+    add({
+      id: 'webgl',
+      title: 'WebGL',
+      status: expected.spoofGpu === false ? 'info' : readings.webglRenderer ? 'pass' : 'fail',
+      required: expected.spoofGpu !== false,
+      detail: readings.webglRenderer || 'No WebGL renderer was reported. The engine derives it from the seed.'
+    })
     var dns = judgeDnsLeak(readings.dns || null, expected)
     add({
       id: 'dns',

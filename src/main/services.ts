@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { routeApi } from '../shared/api/route'
 import type { LaunchResponse, ProfileDraft, ProfileListItem, SilohausApi, Snapshot } from '../shared/bridge'
 import { pageConfig, renderCheckPage } from '../shared/fingerprint/check-page'
+import { checkExtensionUrl } from '../shared/fingerprint/extension-page'
 import { CHROME_FULL_VERSION, generateFingerprint, resolveLaunchFingerprint } from '../shared/fingerprint/generate'
+import { FINGERPRINT_ENGINE_LABEL } from '../shared/fingerprint/engine'
 import { parseCookies, formatCookies } from '../shared/cookies/convert'
 import { chromeStoreId } from '../shared/extensions/crx'
 import { launchGate } from '../shared/proxy/guard'
@@ -16,7 +18,7 @@ import type { CheckResult, Fingerprint } from '../shared/types'
 import { startApiServer } from './api/server'
 import { preparePage } from './browser/cdp'
 import { chromeVersion, launchChromium, profilePaths } from './browser/launch'
-import { locateBrowser, missingEngineMessage } from './browser/locate'
+import { engineBlock, locateBrowser, missingEngineMessage } from './browser/locate'
 import { writeProfileFiles } from './browser/profile-files'
 import { stageExtension } from './browser/stage'
 import { openDatabase } from './db/schema'
@@ -74,6 +76,28 @@ export function createBackend(options: {
   let notifier: () => void = () => undefined
   let apiServer: { close: () => Promise<void> } | null = null
   let apiError: string | null = null
+  let engineReport: Snapshot['engine'] = { label: FINGERPRINT_ENGINE_LABEL, version: null, path: null }
+  void refreshEngine()
+  async function refreshEngine() {
+    const located = locateBrowser({
+      platform: process.platform,
+      arch: process.arch,
+      resourcesDir: options.resourcesDir,
+      configured: store.getSettings().chromiumPath,
+      envPath: process.env.SILOHAUS_CHROMIUM
+    })
+    if (!located) {
+      engineReport = { label: 'fingerprint-chromium is not installed', version: null, path: null }
+    } else {
+      const version = await chromeVersion(located.path)
+      engineReport = {
+        label: version ? `Chromium ${version}` : located.path,
+        version,
+        path: located.path
+      }
+    }
+    changed()
+  }
   let directCache: { ip: string; at: number } | null = null
   const purged = store.purgeTrash(store.getSettings().trashHours * 60 * 60 * 1000)
   for (const id of purged) removeProfileDir(options.userData, id)
@@ -119,7 +143,8 @@ export function createBackend(options: {
         trash: trash.length,
         proxies: store.listProxies().length
       },
-      apiError
+      apiError,
+      engine: engineReport
     }
   }
 
@@ -149,6 +174,8 @@ export function createBackend(options: {
     result.dns = await readDnsLeak({
       exitIp: result.exitIp,
       exitCountry: result.country,
+      exitAsn: result.asn,
+      exitIsp: result.isp,
       directIp: ownIp,
       fetchText: async (url) => {
         const response = await fetchThrough(parsed, url, settings.checkTimeoutMs)
@@ -215,19 +242,22 @@ export function createBackend(options: {
         })
         if (profile.proxyId) store.saveCheck(profile.proxyId, check)
       } catch (error) {
+        const message = error instanceof Error ? error.message : 'Proxy check failed'
         const guardOn = launchGate({
           globalRequired: settings.requireProxy,
           globalMode: settings.guardMode,
           profileOverride: profile.requireProxy,
           hasProxy: true,
           checkOk: false,
+          checkThrew: true,
+          checkDetail: message,
+          dnsVerdict: 'unreachable',
+          dnsDetail: message,
           launchAnyway: Boolean(extra.launchAnyway)
         })
-        if (guardOn.action !== 'allow') {
-          await forwarder.close()
-          forwarder = null
-          return { ok: false, action: guardOn.action, message: error instanceof Error ? error.message : 'Proxy check failed' }
-        }
+        await forwarder.close()
+        forwarder = null
+        return { ok: false, action: guardOn.action === 'allow' ? 'block' : guardOn.action, message: guardOn.message ?? message }
       }
     }
     const decision = launchGate({
@@ -245,13 +275,19 @@ export function createBackend(options: {
       await forwarder?.close()
       return { ok: false, action: decision.action, message: decision.message, failureReason: check?.failureReason ?? null }
     }
-    const located = locateBrowser({
+    const locateInput = {
       platform: process.platform,
       arch: process.arch,
       resourcesDir: options.resourcesDir,
       configured: settings.chromiumPath,
       envPath: process.env.SILOHAUS_CHROMIUM
-    })
+    }
+    const blocked = engineBlock(locateInput)
+    if (blocked) {
+      await forwarder?.close()
+      return { ok: false, message: missingEngineMessage(blocked, true) }
+    }
+    const located = locateBrowser(locateInput)
     if (!located) {
       await forwarder?.close()
       return { ok: false, message: missingEngineMessage(settings.chromiumPath) }
@@ -291,7 +327,7 @@ export function createBackend(options: {
     writeProfileFiles(paths.userDataDir, profile.storage.bookmarks ? profile.bookmarks : [], profile.storage, Boolean(parsed))
     const key = randomBytes(16).toString('hex')
     const urls = [
-      ...(profile.openCheck ? [`http://127.0.0.1:${settings.apiPort}/fingerprint/${id}?k=${key}`] : []),
+      ...(profile.openCheck ? [checkExtensionUrl(paths.extensionDir)] : []),
       ...profile.startPages
     ]
     try {
@@ -305,8 +341,7 @@ export function createBackend(options: {
         extraSwitches: [profile.launchSwitches, extra.flags ?? ''].filter(Boolean).join(' '),
         headless: Boolean(extra.headless),
         sandbox: options.sandbox !== false && process.env.SILOHAUS_NO_SANDBOX !== '1',
-        startUrl: 'about:blank',
-        apiPort: settings.apiPort
+        startUrl: 'about:blank'
       })
       await preparePage({
         wsEndpoint: handle.wsEndpoint,

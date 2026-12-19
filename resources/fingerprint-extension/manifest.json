@@ -2,15 +2,13 @@
   "manifest_version": 3,
   "name": "Silohaus",
   "version": "1.0.0",
-  "description": "Opens the Silohaus check page for this profile.",
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["config.js", "engine.js"],
-      "run_at": "document_start",
-      "all_frames": true,
-      "match_about_blank": true,
-      "world": "MAIN"
-    }
+  "description": "Shows the Silohaus check page for this profile.",
+  "host_permissions": [
+    "https://edns.ip-api.com/*",
+    "https://bash.ws/*",
+    "https://*.bash.ws/*",
+    "https://ipinfo.io/*",
+    "https://ipapi.co/*",
+    "http://ip-api.com/*"
   ]
 }

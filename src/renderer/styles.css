@@ -80,8 +80,9 @@ tr.selected { background: var(--surface-2); }
 .empty h2 { margin: 0 0 8px; font-size: 20px; }
 .empty p { margin: 0 0 16px; color: var(--muted); }
 
-.banner { margin: 0 20px 12px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--warn); }
-.banner.bad { border-left-color: var(--bad); }
+.banner { margin: 12px 20px; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; }
+.banner.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--surface)); }
+.banner.ok { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--surface)); }
 
 .scrim { position: fixed; inset: 0; background: rgba(28, 25, 21, 0.28); display: flex; justify-content: flex-end; }
 .drawer { width: min(560px, 100%); height: 100%; background: var(--bg); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
@@ -100,7 +101,7 @@ tr.selected { background: var(--surface-2); }
 .mark { border: 2px solid transparent; padding: 0; }
 .mark[aria-pressed='true'] { border-color: var(--ink); }
 .checkline { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
-.checkline input { margin-top: 3px; }
+.checkline input, table input[type='checkbox'] { width: 24px; height: 24px; min-width: 24px; min-height: 24px; margin-top: 0; accent-color: var(--accent); }
 
 .dialog-wrap { position: fixed; inset: 0; background: rgba(28, 25, 21, 0.28); display: grid; place-items: center; padding: 20px; }
 .dialog { width: min(480px, 100%); border: 1px solid var(--line); border-radius: 12px; display: block; }

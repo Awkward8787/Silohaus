@@ -31,7 +31,7 @@ export function ExtensionsView({ snap, onError }: { snap: Snapshot; onError: (me
               <tr key={extension.id}>
                 <td>{extension.name}</td>
                 <td>{extension.source === 'store' ? 'Web Store id' : 'Unpacked'}</td>
-                <td>{extension.path ?? extension.storeId ?? '—'}</td>
+                <td>{extension.path ?? extension.storeId ?? 'None'}</td>
                 <td><button className="btn-danger" type="button" onClick={() => void backend().deleteExtension(extension.id)}>Remove</button></td>
               </tr>
             ))}

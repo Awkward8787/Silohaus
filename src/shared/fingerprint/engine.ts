@@ -77,9 +77,9 @@ export function fingerprintFlags(
     flags.push(`--accept-lang=${resolved.languages.length ? resolved.languages.join(',') : lang}`)
   }
   if (blocksUnproxiedUdp(fp, options?.proxied)) {
-    flags.push('--force-webrtc-ip-handling-policy=disable_non_proxied_udp')
+    flags.push('--webrtc-ip-handling-policy=disable_non_proxied_udp')
   } else {
-    flags.push('--force-webrtc-ip-handling-policy=default')
+    flags.push('--webrtc-ip-handling-policy=default')
   }
   const disabled = disableSpoofingList(fp)
   if (disabled.length) flags.push(`--disable-spoofing=${disabled.join(',')}`)

@@ -7,7 +7,7 @@ import { backend } from '../api'
 import { ProfileMark, formatWhen } from '../App'
 import { ProfileDrawer } from './drawer'
 
-export function ProfilesView({ snap, onError }: { snap: Snapshot; onError: (message: string | null) => void }) {
+export function ProfilesView({ snap, onError, onNotice }: { snap: Snapshot; onError: (message: string | null) => void; onNotice: (message: string | null) => void }) {
   const [query, setQuery] = useState<ProfileQuery>({
     search: '',
     proxy: 'any',
@@ -183,11 +183,11 @@ export function ProfilesView({ snap, onError }: { snap: Snapshot; onError: (mess
                   ) : null}
                   {columns.includes('proxy') ? <td>{row.proxyLabel ? <span className="status"><i className={`dot ${row.proxyFreshness}`} />{row.proxyLabel}<span className="sub">{freshnessLabel(row.proxyFreshness)}{row.country ? ` · ${row.country}` : ''}</span></span> : 'No proxy'}</td> : null}
                   {columns.includes('tags') ? <td><span className="chips">{row.tagNames.map((tag) => <span className="chip" key={tag}>{tag}</span>)}</span></td> : null}
-                  {columns.includes('folder') ? <td>{row.folderName ?? '—'}</td> : null}
+                  {columns.includes('folder') ? <td>{row.folderName ?? 'None'}</td> : null}
                   {columns.includes('launched') ? <td>{formatWhen(row.lastLaunchAt)}</td> : null}
                   {columns.includes('created') ? <td>{formatWhen(row.createdAt)}</td> : null}
                   {columns.includes('os') ? <td>{row.os}</td> : null}
-                  {columns.includes('notes') ? <td>{row.notes || '—'}</td> : null}
+                  {columns.includes('notes') ? <td>{row.notes || 'None'}</td> : null}
                   {columns.includes('launches') ? <td>{row.launchCount}</td> : null}
                   {columns.includes('cookies') ? <td>{row.cookieCount}</td> : null}
                   {columns.includes('id') ? <td className="sub">{row.id}</td> : null}
@@ -220,7 +220,7 @@ export function ProfilesView({ snap, onError }: { snap: Snapshot; onError: (mess
         <span>Page {query.page}</span>
         <button className="btn-quiet" type="button" disabled={query.page * query.pageSize >= result.total} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Next</button>
       </div>
-      {drawer ? <ProfileDrawer snap={snap} profileId={drawer === 'new' ? null : drawer} onClose={() => setDrawer(null)} onError={onError} /> : null}
+      {drawer ? <ProfileDrawer snap={snap} profileId={drawer === 'new' ? null : drawer} onClose={() => setDrawer(null)} onError={onError} onNotice={onNotice} /> : null}
       {confirm ? (
         <div className="dialog-wrap">
           <div className="dialog" role="dialog" aria-labelledby="launch-title">

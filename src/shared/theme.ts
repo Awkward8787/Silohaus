@@ -21,7 +21,7 @@ export const themes: Record<'light' | 'dark', ThemeTokens> = {
     sidebar: '#ebe6dc',
     surface: '#fffcf8',
     surface2: '#f7f4ee',
-    ink: '#1c1915',
+    ink: '#111827',
     muted: '#5c564c',
     line: '#e3ddd3',
     accent: '#1f4d3a',

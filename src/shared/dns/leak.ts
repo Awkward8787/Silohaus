@@ -99,17 +99,18 @@ export function judgeDnsLeak(input: {
   const exitCountry = normalizeCountry(input.exitCountry)
   if (resolverCountry && exitCountry && resolverCountry === exitCountry) {
     const provider = providerMatch(observation.resolverAsn, input.exitAsn ?? null, input.exitIsp ?? null)
-    if (provider === 'mismatch') {
+    if (provider !== 'match') {
+      const why = provider === 'unknown' ? 'its provider could not be confirmed' : `its provider does not match the proxy (${input.exitIsp || input.exitAsn})`
       return {
         ...base,
         verdict: 'warning',
-        detail: `Resolver ${observation.resolverIp} is in ${observation.resolverCountry}, but its provider does not match the proxy (${input.exitIsp || input.exitAsn}). Same country is not a pass.`
+        detail: `Resolver ${observation.resolverIp} is in ${observation.resolverCountry}, but ${why}. Same country is not a pass.`
       }
     }
     return {
       ...base,
       verdict: 'pass',
-      detail: `Resolver ${observation.resolverIp} (${observation.resolverCountry}) is in the same country as the proxy exit.`
+      detail: `Resolver ${observation.resolverIp} (${observation.resolverCountry}) matches the proxy country and provider.`
     }
   }
   if (resolverCountry && exitCountry) {

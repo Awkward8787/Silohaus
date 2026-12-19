@@ -74,6 +74,18 @@ export function languagesFor(locale: string): string[] {
   return base && base !== locale ? [locale, base] : [locale]
 }
 
+export function userAgentMatches(actual: string, expected: { userAgent: string; brand?: string }): boolean {
+  if (!actual || !expected.userAgent) return false
+  const major = expected.userAgent.match(/Chrome\/(\d+)/)?.[1]
+  if (!major || !new RegExp(`Chrome/${major}\\.`).test(actual)) return false
+  if (expected.userAgent.includes('Windows NT') && !actual.includes('Windows NT')) return false
+  if (expected.userAgent.includes('Macintosh') && !actual.includes('Macintosh')) return false
+  if (expected.brand === 'Edge' && !/Edg\/\d/.test(actual)) return false
+  if (expected.brand === 'Opera' && !/OPR\/\d/.test(actual)) return false
+  if (expected.brand === 'Vivaldi' && !/Vivaldi\/\d/.test(actual)) return false
+  return true
+}
+
 export function userAgentFor(os: OsKind, chromeVersion: string): string {
   const platform =
     os === 'windows' ? 'Windows NT 10.0; Win64; x64' : 'Macintosh; Intel Mac OS X 10_15_7'

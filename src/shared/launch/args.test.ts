@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { generateFingerprint } from '../fingerprint/generate'
-import { argsLeakSecret, buildLaunchArgs, checkPageStaysLocal, sanitizeSwitches } from './args'
+import { argsLeakSecret, buildLaunchArgs, checkPageAvoidsLoopback, sanitizeSwitches } from './args'
 
 describe('launch args', () => {
   it('points Chrome at the local forwarder and never the proxy password', () => {
@@ -19,16 +19,16 @@ describe('launch args', () => {
     expect(args).toContain('--proxy-server=http://127.0.0.1:43111')
     expect(args).toContain('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1')
     expect(args).toContain(`--fingerprint=${fingerprint.fingerprintSeed}`)
-    expect(args).toContain('--force-webrtc-ip-handling-policy=disable_non_proxied_udp')
+    expect(args).toContain('--webrtc-ip-handling-policy=disable_non_proxied_udp')
+    expect(args.some((arg) => arg.startsWith('--force-webrtc-ip-handling-policy='))).toBe(false)
     expect(args).not.toContain('--disable-non-proxied-udp')
     expect(args).toContain('--disable-quic')
     expect(args).toContain('--dns-over-https-mode=off')
     expect(args).toContain('--disable-features=DnsOverHttps,AsyncDns')
-    expect(args).toContain('--proxy-bypass-list=127.0.0.1:58888')
-    expect(args.some((arg) => arg.includes('<-loopback>'))).toBe(false)
-    const page = 'http://127.0.0.1:58888/fingerprint/profile-1?k=abc'
-    expect(checkPageStaysLocal(args, page)).toBe(true)
-    expect(checkPageStaysLocal(args, 'http://127.0.0.1:9/fingerprint/profile-1')).toBe(false)
+    expect(args).toContain('--proxy-bypass-list=<-loopback>')
+    const page = 'chrome-extension://lehefhldlchnnoghpkcpnklgeonoppli/check.html'
+    expect(checkPageAvoidsLoopback(args, page)).toBe(true)
+    expect(checkPageAvoidsLoopback(args, 'http://127.0.0.1:58888/fingerprint/profile-1')).toBe(false)
     expect(args.some((arg) => arg.startsWith('--user-agent='))).toBe(false)
     expect(args.some((arg) => arg.startsWith('--proxy-server=http://user'))).toBe(false)
     expect(argsLeakSecret(args, 'secret-pass')).toBe(false)
@@ -39,7 +39,9 @@ describe('launch args', () => {
       '--no-proxy-server',
       '--proxy-pac-url=http://127.0.0.1/pac',
       '--host-resolver-rules=MAP',
-      '--force-webrtc-ip-handling-policy=default',
+      '--HOST-RULES=MAP',
+      '--Proxy-Auto-Detect',
+      '--webrtc-ip-handling-policy=default',
       '--disable-non-proxied-udp',
       '--disable-quic',
       '--dns-over-https-mode=secure',
@@ -67,7 +69,7 @@ describe('launch args', () => {
       startUrl: 'about:blank'
     })
     expect(args).not.toContain('--disable-non-proxied-udp')
-    expect(args).toContain('--force-webrtc-ip-handling-policy=default')
+    expect(args).toContain('--webrtc-ip-handling-policy=default')
     expect(args).not.toContain('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1')
     expect(args).toContain('--headless=new')
     expect(args).toContain('--no-sandbox')

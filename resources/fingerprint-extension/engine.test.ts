@@ -48,6 +48,15 @@ describe('check page audit', () => {
       config.expected
     )
     expect(result.checks.find((check) => check.id === 'webrtc')?.status).toBe('fail')
+    const v6 = engine.evaluateAudit(
+      {
+        ...passingReadings(fp, '203.0.113.9'),
+        candidates: ['candidate:1 1 UDP 1 2001:db8:85a3::8a2e:370:7334 9 typ srflx']
+      },
+      config.expected
+    )
+    expect(v6.checks.find((check) => check.id === 'webrtc')?.detail).toMatch(/2001:db8/)
+    expect(v6.checks.find((check) => check.id === 'webrtc')?.status).toBe('fail')
     expect(result.verdict).toBe('fail')
   })
 

@@ -99,6 +99,7 @@ export interface Snapshot {
   settings: Settings
   counts: { profiles: number; running: number; trash: number; proxies: number }
   apiError: string | null
+  engine: { label: string; version: string | null; path: string | null }
 }
 
 export interface LaunchResponse {

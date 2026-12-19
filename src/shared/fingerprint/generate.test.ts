@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chromeDeviceMemory } from './catalog'
 import {
   CHROME_FULL_VERSION,
+  userAgentMatches,
   alignUserAgent,
   chromeBrands,
   generateFingerprint,
@@ -47,6 +48,17 @@ describe('generateFingerprint', () => {
   it('caps the memory value Chrome actually exposes', () => {
     expect(chromeDeviceMemory(32)).toBe(8)
     expect(chromeDeviceMemory(4)).toBe(4)
+  })
+})
+
+describe('engine user agent', () => {
+  it('accepts the reduced Chrome 148 string and brand suffixes', () => {
+    const fp = generateFingerprint({ os: 'windows', seed: 'ua' })
+    const reduced = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36'
+    expect(userAgentMatches(reduced, fp)).toBe(true)
+    expect(userAgentMatches(reduced.replace('Safari/537.36', 'Safari/537.36 Edg/148.0.0.0'), { ...fp, brand: 'Edge' })).toBe(true)
+    expect(userAgentMatches(reduced.replace('Safari/537.36', 'Safari/537.36 OPR/118.0.0.0'), { ...fp, brand: 'Opera' })).toBe(true)
+    expect(userAgentMatches('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36', fp)).toBe(false)
   })
 })
 

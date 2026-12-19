@@ -17,7 +17,16 @@ describe('DNS leak verdict', () => {
   it('leaks when the resolver is the direct IP, and passes when it matches the exit country', () => {
     const parsed = parseEdns(edns)!
     expect(judgeDnsLeak({ observation: parsed, exitIp: '198.51.100.1', exitCountry: 'DE', directIp: '3.239.157.31' }).verdict).toBe('leak')
-    expect(judgeDnsLeak({ observation: parsed, exitIp: '198.51.100.1', exitCountry: 'US', directIp: '203.0.113.4' }).verdict).toBe('pass')
+    expect(judgeDnsLeak({ observation: parsed, exitIp: '198.51.100.1', exitCountry: 'US', directIp: '203.0.113.4' }).verdict).toBe('warning')
+    expect(
+      judgeDnsLeak({
+        observation: parsed,
+        exitIp: '198.51.100.1',
+        exitCountry: 'US',
+        exitIsp: 'Amazon.com, Inc.',
+        directIp: '203.0.113.4'
+      }).verdict
+    ).toBe('pass')
     expect(judgeDnsLeak({ observation: parsed, exitIp: '198.51.100.1', exitCountry: 'DE', directIp: '203.0.113.4' }).verdict).toBe('warning')
     expect(
       judgeDnsLeak({
@@ -49,6 +58,7 @@ describe('DNS leak verdict', () => {
     const result = await readDnsLeak({
       exitIp: '203.0.113.8',
       exitCountry: 'DE',
+      exitIsp: 'Example',
       directIp: '198.51.100.9',
       id: '99',
       fetchText: async (url) => {

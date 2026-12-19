@@ -27,6 +27,7 @@ export function App() {
   const [route, setRoute] = useState<Route>('profiles')
   const [snap, setSnap] = useState<Snapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [theme, setTheme] = useState<ThemePreference>('system')
 
   const reload = useCallback(async () => {
@@ -78,11 +79,12 @@ export function App() {
         <div className="side-foot">{snap ? `Version ${snap.version}` : 'Loading'}</div>
       </aside>
       <section className="main">
-        {error ? <div className="banner bad">{error}</div> : null}
+        {notice ? <div className="banner ok" role="status">{notice}</div> : null}
+        {error ? <div className="banner bad" role="alert">{error}</div> : null}
         {snap?.apiError ? <div className="banner bad">Local API: {snap.apiError}</div> : null}
         {!snap ? <p className="empty">Loading the local library…</p> : null}
-        {snap && route === 'profiles' ? <ProfilesView snap={snap} onError={setError} /> : null}
-        {snap && route === 'proxies' ? <ProxiesView snap={snap} onError={setError} /> : null}
+        {snap && route === 'profiles' ? <ProfilesView snap={snap} onError={setError} onNotice={setNotice} /> : null}
+        {snap && route === 'proxies' ? <ProxiesView snap={snap} onError={setError} onNotice={setNotice} /> : null}
         {snap && route === 'templates' ? <TemplatesView snap={snap} onError={setError} /> : null}
         {snap && route === 'extensions' ? <ExtensionsView snap={snap} onError={setError} /> : null}
         {snap && route === 'trash' ? <TrashView snap={snap} onError={setError} /> : null}

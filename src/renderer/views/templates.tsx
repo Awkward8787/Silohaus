@@ -41,7 +41,7 @@ export function TemplatesView({ snap, onError }: { snap: Snapshot; onError: (mes
               <tr key={template.id}>
                 <td>{template.name}</td>
                 <td>{template.body.os ?? 'Any'}</td>
-                <td>{template.active ? 'Active' : '—'}</td>
+                <td>{template.active ? 'Active' : 'Inactive'}</td>
                 <td className="actions">
                   {!template.active ? <button className="btn-quiet" type="button" onClick={() => void backend().saveTemplate({ ...template, active: true })}>Make active</button> : null}
                   <button className="btn-danger" type="button" onClick={() => void backend().deleteTemplate(template.id)}>Delete</button>

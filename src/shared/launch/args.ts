@@ -11,6 +11,9 @@ const BLOCKED = new Set([
   'remote-debugging-port',
   'fingerprint',
   'host-resolver-rules',
+  'host-rules',
+  'proxy-auto-detect',
+  'webrtc-ip-handling-policy',
   'force-webrtc-ip-handling-policy',
   'disable-non-proxied-udp',
   'disable-quic',
@@ -24,7 +27,7 @@ export function sanitizeSwitches(text: string): { flags: string[]; rejected: str
   const flags: string[] = []
   const rejected: string[] = []
   for (const token of text.split(/\s+/).filter(Boolean)) {
-    const name = token.replace(/^--/, '').split('=')[0]
+    const name = token.replace(/^--/, '').split('=')[0].toLowerCase()
     if (!token.startsWith('--') || BLOCKED.has(name) || token.includes('@')) {
       rejected.push(token)
     } else {
@@ -34,15 +37,9 @@ export function sanitizeSwitches(text: string): { flags: string[]; rejected: str
   return { flags, rejected }
 }
 
-export function checkPageBypass(apiPort: number): string {
-  return `127.0.0.1:${apiPort}`
-}
-
-export function checkPageStaysLocal(args: string[], pageUrl: string): boolean {
+export function checkPageAvoidsLoopback(args: string[], pageUrl: string): boolean {
   const bypass = args.find((arg) => arg.startsWith('--proxy-bypass-list='))?.slice('--proxy-bypass-list='.length)
-  if (!bypass || bypass.includes('<-loopback>')) return false
-  const url = new URL(pageUrl)
-  return url.hostname === '127.0.0.1' && bypass === `${url.hostname}:${url.port}`
+  return bypass === '<-loopback>' && pageUrl.startsWith('chrome-extension://') && !pageUrl.includes('127.0.0.1')
 }
 
 export function buildLaunchArgs(input: {
@@ -55,7 +52,6 @@ export function buildLaunchArgs(input: {
   headless: boolean
   sandbox: boolean
   startUrl: string
-  apiPort?: number
 }): string[] {
   const { fingerprint } = input
   const proxied = input.proxyPort !== null
@@ -86,10 +82,9 @@ export function buildLaunchArgs(input: {
   ]
   if (input.extensionDir) args.push(`--load-extension=${input.extensionDir}`)
   if (proxied) {
-    const apiPort = input.apiPort ?? 58888
     args.push(`--proxy-server=http://127.0.0.1:${input.proxyPort}`)
     args.push(`--host-resolver-rules=${HOST_RESOLVER_RULES}`)
-    args.push(`--proxy-bypass-list=${checkPageBypass(apiPort)}`)
+    args.push('--proxy-bypass-list=<-loopback>')
   }
   if (input.headless) args.push('--headless=new')
   if (!input.sandbox) args.push('--no-sandbox')

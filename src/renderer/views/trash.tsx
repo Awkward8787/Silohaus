@@ -11,7 +11,10 @@ export function TrashView({ snap, onError }: { snap: Snapshot; onError: (message
           <h1>Trash</h1>
           <p className="counts">Profiles stay here for {hours} hours, then they are removed on the next launch of Silohaus.</p>
         </div>
-        <button className="btn-danger" type="button" onClick={() => void backend().purge().catch((error: unknown) => onError(error instanceof Error ? error.message : 'Could not empty trash'))}>Delete all now</button>
+        <button className="btn-danger" type="button" onClick={() => {
+          if (!window.confirm(`Delete all ${snap.trash.length} profiles in trash now? This cannot be undone.`)) return
+          void backend().purge().catch((error: unknown) => onError(error instanceof Error ? error.message : 'Could not empty trash'))
+        }}>Delete all now</button>
       </header>
       <div className="table-wrap">
         <table>

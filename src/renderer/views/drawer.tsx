@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ProfileDetail, ProfileDraft, Snapshot } from '../../shared/bridge'
-import { CORES, OS_VERSIONS, RAM_GB, SCREENS, WEBGL, chromeDeviceMemory } from '../../shared/fingerprint/catalog'
+import { CORES, OS_VERSIONS, SCREENS, chromeDeviceMemory } from '../../shared/fingerprint/catalog'
 import { newFingerprintSeed } from '../../shared/fingerprint/engine'
 import { generateFingerprint } from '../../shared/fingerprint/generate'
 import type { Fingerprint, OsKind } from '../../shared/types'
@@ -11,13 +11,14 @@ const TABS = ['General', 'Proxy', 'Fingerprint', 'Storage', 'Cookies', 'Extensio
 const COLORS = ['clay', 'moss', 'sand', 'tide', 'plum', 'ink']
 const MARKS = ['silo', 'arch', 'ring', 'split']
 
-export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Snapshot; profileId: string | null; onClose: () => void; onError: (message: string | null) => void }) {
+export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: { snap: Snapshot; profileId: string | null; onClose: () => void; onError: (message: string | null) => void; onNotice: (message: string | null) => void }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>('General')
   const [draft, setDraft] = useState<ProfileDraft | null>(null)
   const [password, setPassword] = useState('')
   const [cookieText, setCookieText] = useState('')
   const [folderName, setFolderName] = useState('')
   const [tagName, setTagName] = useState('')
+  const dialogRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     if (!profileId) {
@@ -30,12 +31,29 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
   }, [profileId])
 
   useEffect(() => {
+    const root = dialogRef.current
+    if (!root) return
+    const focusable = () =>
+      [...root.querySelectorAll<HTMLElement>('button, input, select, textarea, [href], [tabindex]:not([tabindex="-1"])')].filter((item) => !item.hasAttribute('disabled'))
+    focusable()[0]?.focus()
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape') onClose()
+      if (event.key !== 'Tab') return
+      const items = focusable()
+      if (!items.length) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+    root.addEventListener('keydown', onKey)
+    return () => root.removeEventListener('keydown', onKey)
+  }, [onClose, tab, draft])
 
   if (!draft) return null
   const fp = draft.fingerprint
@@ -59,7 +77,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
 
   return (
     <div className="scrim" onMouseDown={onClose}>
-      <aside className="drawer" role="dialog" aria-label={profileId ? 'Edit profile' : 'New profile'} onMouseDown={(event) => event.stopPropagation()}>
+      <aside ref={dialogRef} className="drawer" role="dialog" aria-modal="true" aria-label={profileId ? 'Edit profile' : 'New profile'} onMouseDown={(event) => event.stopPropagation()}>
         <header>
           <h2>{profileId ? draft.name : 'New profile'}</h2>
           <div className="actions">
@@ -68,8 +86,22 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
           </div>
         </header>
         <div className="tabs" role="tablist">
-          {TABS.map((item) => (
-            <button key={item} type="button" role="tab" aria-selected={tab === item} onClick={() => setTab(item)}>{item}</button>
+          {TABS.map((item, index) => (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={tab === item}
+              tabIndex={tab === item ? 0 : -1}
+              onClick={() => setTab(item)}
+              onKeyDown={(event) => {
+                if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
+                event.preventDefault()
+                const next = event.key === 'ArrowRight' ? (index + 1) % TABS.length : event.key === 'ArrowLeft' ? (index - 1 + TABS.length) % TABS.length : event.key === 'Home' ? 0 : TABS.length - 1
+                setTab(TABS[next])
+                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
+              }}
+            >{item}</button>
           ))}
         </div>
         <div className="panel">
@@ -147,7 +179,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
                   </select>
                 </label>
               </div>
-              {profileId ? <p className="help">The operating system stays fixed after the profile is created. fingerprint-chromium 148.0.7778.215 applies the seed in the browser itself.</p> : <p className="help">fingerprint-chromium 148.0.7778.215 applies this seed in the browser itself.</p>}
+              <p className="help">Engine: {snap.engine.label}. The seed is applied by that browser.{profileId ? ' The operating system stays fixed after the profile is created.' : ''}</p>
               <label className="field"><span>Engine seed</span><input readOnly value={String(fp.fingerprintSeed || '')} /></label>
               <div className="actions">
                 <button className="btn-quiet" type="button" onClick={() => patchFp({ fingerprintSeed: newFingerprintSeed() })}>New seed</button>
@@ -170,44 +202,24 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
                 </select>
               </label>
               <ModeFields draft={draft} patchFp={patchFp} />
-              <div className="row2">
-                <label className="field"><span>CPU cores</span>
-                  <select value={fp.cores} onChange={(event) => patchFp({ cores: Number(event.target.value) })}>
-                    {CORES[fp.os].map((count) => <option key={count} value={count}>{count}</option>)}
-                  </select>
-                </label>
-                <label className="field"><span>RAM</span>
-                  <select value={fp.ramGb} onChange={(event) => patchFp({ ramGb: Number(event.target.value) })}>
-                    {RAM_GB[fp.os].map((count) => <option key={count} value={count}>{count} GB</option>)}
-                  </select>
-                  <p className="help">The engine reports hardware concurrency from this value. It also picks device memory from the seed.</p>
-                </label>
-              </div>
-              <label className="field"><span>WebGL renderer</span>
-                <select value={fp.webglRenderer} onChange={(event) => {
-                  const pair = WEBGL[fp.os].find((item) => item.renderer === event.target.value)
-                  if (pair) patchFp({ webglVendor: pair.vendor, webglRenderer: pair.renderer })
-                }}>
-                  {WEBGL[fp.os].map((item) => <option key={item.renderer} value={item.renderer}>{item.renderer}</option>)}
+              <label className="field"><span>CPU cores</span>
+                <select value={fp.cores} onChange={(event) => patchFp({ cores: Number(event.target.value) })}>
+                  {CORES[fp.os].map((count) => <option key={count} value={count}>{count}</option>)}
                 </select>
               </label>
+              <p className="help">Device memory is 8, 16, or 32 GB, chosen from the engine seed. WebGL and GPU strings are also derived from that seed.</p>
               <label className="checkline"><input type="checkbox" checked={fp.spoofCanvas !== false} onChange={(event) => patchFp({ spoofCanvas: event.target.checked })} /><span>Spoof canvas</span></label>
               <label className="checkline"><input type="checkbox" checked={fp.spoofGpu !== false} onChange={(event) => patchFp({ spoofGpu: event.target.checked })} /><span>Spoof WebGL and GPU</span></label>
               <label className="checkline"><input type="checkbox" checked={fp.spoofAudio !== false} onChange={(event) => patchFp({ spoofAudio: event.target.checked })} /><span>Spoof audio</span></label>
               <label className="checkline"><input type="checkbox" checked={fp.spoofFonts !== false} onChange={(event) => patchFp({ spoofFonts: event.target.checked })} /><span>Spoof fonts</span></label>
               <label className="checkline"><input type="checkbox" checked={fp.spoofClientRects !== false} onChange={(event) => patchFp({ spoofClientRects: event.target.checked })} /><span>Spoof ClientRects</span></label>
               <p className="help">Unchecked surfaces are passed as --disable-spoofing and report the real value. A proxy always blocks unproxied UDP.</p>
-              <p className="help">Fonts follow the {fp.os} set ({fp.fonts.length} families). Media devices: {fp.videoIn} camera, {fp.audioIn} microphone, {fp.audioOut} speaker.</p>
-              <div className="row2">
-                <label className="field"><span>Cameras</span><input type="number" min={0} max={5} value={fp.videoIn} onChange={(event) => patchFp({ videoIn: Number(event.target.value) })} /></label>
-                <label className="field"><span>Microphones</span><input type="number" min={0} max={5} value={fp.audioIn} onChange={(event) => patchFp({ audioIn: Number(event.target.value) })} /></label>
-              </div>
             </>
           ) : null}
           {tab === 'Storage' ? (
             <>
               <p className="help">Storage stays in this profile’s folder. Turning cookies or saved passwords off asks Chrome to block them. History and service workers remain in the folder either way.</p>
-              {(['cookies', 'passwords', 'extensions', 'localStorage', 'history', 'bookmarks', 'serviceWorkers'] as const).map((key) => (
+              {(['cookies', 'passwords'] as const).map((key) => (
                 <label key={key} className="checkline">
                   <input type="checkbox" checked={draft.storage[key]} onChange={(event) => patch({ storage: { ...draft.storage, [key]: event.target.checked } })} />
                   <span>{key}</span>
@@ -220,7 +232,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError }: { snap: Sna
               <p className="help">{draft ? '' : ''}Paste JSON, Mozilla raw JSON, or a Netscape cookie file. {profileId ? `${draft.name} has ${cookieCount(snap, profileId)} stored cookies.` : 'Save the profile before importing.'}</p>
               <textarea rows={8} value={cookieText} aria-label="Cookie import" onChange={(event) => setCookieText(event.target.value)} />
               <div className="actions">
-                <button className="btn" type="button" disabled={!profileId} onClick={() => void backend().importCookies(profileId!, cookieText).then((count) => onError(`Imported ${count} cookies`))}>Import</button>
+                <button className="btn" type="button" disabled={!profileId} onClick={() => void backend().importCookies(profileId!, cookieText).then((count) => onNotice(`Imported ${count} cookies`))}>Import</button>
                 <button className="btn-quiet" type="button" disabled={!profileId} onClick={() => void backend().exportCookies(profileId!, 'json', password)}>Export JSON</button>
                 <button className="btn-quiet" type="button" disabled={!profileId} onClick={() => void backend().exportCookies(profileId!, 'netscape', password)}>Export Netscape</button>
               </div>
@@ -280,6 +292,7 @@ function ModeFields({ draft, patchFp }: { draft: ProfileDraft; patchFp: (partial
           <option value="manual">Manual coordinates</option>
         </select>
       </label>
+      {draft.proxyId && (fp.timezoneMode === 'system' || fp.localeMode === 'system') ? <p className="help">This profile uses a proxy, and system timezone or language follows this computer. Choose the proxy IP or type a value before opening it.</p> : null}
       {fp.geolocationMode === 'manual' ? (
         <div className="row2">
           <input aria-label="Latitude" value={fp.latitude ?? ''} onChange={(event) => patchFp({ latitude: Number(event.target.value) })} />
