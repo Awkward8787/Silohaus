@@ -17,14 +17,14 @@ export interface CheckTransport {
 }
 
 export function classifyProxyError(error: unknown): { reason: FailureReason; detail: string } {
-  const err = error as { code?: string; message?: string; status?: number }
-  const code = err?.code ?? ''
-  const message = err?.message ?? 'Proxy check failed'
-  if (code === 'ABORT' || /timeout/i.test(message) || code === 'UND_ERR_CONNECT_TIMEOUT') {
+  const err = error as { code?: string; message?: string; status?: number; cause?: { code?: string; message?: string } }
+  const code = String(err?.code || err?.cause?.code || '')
+  const message = `${err?.message ?? ''} ${err?.cause?.message ?? ''}`
+  if (code === 'ABORT' || code === 'UND_ERR_CONNECT_TIMEOUT' || /timeout|timed out/i.test(message)) {
     return { reason: 'timeout', detail: 'The proxy did not respond before the timeout.' }
   }
   if (err?.status === 407 || code === 'AUTH' || /\b407\b/.test(message)) {
-    return { reason: 'auth', detail: 'The proxy rejected the username or password (407).' }
+    return { reason: 'auth', detail: 'The proxy rejected the username or password.' }
   }
   if (code === 'ECONNREFUSED' || code === 'ECONNRESET') {
     return { reason: 'refused', detail: 'The proxy refused the connection.' }
@@ -32,8 +32,11 @@ export function classifyProxyError(error: unknown): { reason: FailureReason; det
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'DNS') {
     return { reason: 'dns', detail: 'The proxy hostname did not resolve.' }
   }
-  if (code === 'FORWARDER') return { reason: 'forwarder', detail: message }
-  return { reason: 'unknown', detail: message }
+  if (code === 'FORWARDER') return { reason: 'forwarder', detail: 'The local forwarder closed before the check finished.' }
+  if (/fetch failed|und_err|socket|other side closed|network/i.test(message) || code.startsWith('UND_ERR')) {
+    return { reason: 'unknown', detail: 'The proxy did not answer. Check the host, port, and credentials.' }
+  }
+  return { reason: 'unknown', detail: 'The proxy check did not finish.' }
 }
 
 export function parseGeo(body: string): Omit<
@@ -84,8 +87,19 @@ export async function runProxyCheck(input: {
   endpoints?: string[]
   directIp?: string | null
   compareDirectIp?: boolean
+  directIpRequired?: boolean
+  locksPassed?: boolean
+  acknowledgeUnknownDirect?: boolean
   transport: CheckTransport
 }): Promise<CheckResult> {
+  if (input.compareDirectIp && input.directIpRequired && !input.directIp && !(input.locksPassed && input.acknowledgeUnknownDirect)) {
+    return fail(
+      input,
+      'direct_unknown',
+      'The direct IP could not be read. The proxy check cannot prove this computer’s address is hidden.',
+      null
+    )
+  }
   const endpoints = input.endpoints ?? CHECK_ENDPOINTS
   const failures: string[] = []
   const reasons: FailureReason[] = []
@@ -129,10 +143,11 @@ export async function runProxyCheck(input: {
       failures.push(classified.detail)
     }
   }
+  const unique = [...new Set(failures)]
   if (reasons.length > 0 && reasons.every((reason) => reason === reasons[0]) && reasons[0] !== 'unknown') {
-    return fail(input, reasons[0], failures[0], null)
+    return fail(input, reasons[0], unique[0], null)
   }
-  return fail(input, 'empty', failures.join(' ') || 'No lookup endpoint returned an IP.', null)
+  return fail(input, 'empty', unique.join(' ') || 'No lookup endpoint returned an IP.', null)
 }
 
 function fail(

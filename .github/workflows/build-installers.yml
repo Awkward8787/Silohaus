@@ -25,11 +25,11 @@ jobs:
           cat resources/chromium/macos/arch.txt
           mkdir -p artifacts
           if [ "$ARCH_LINE" = "universal" ]; then
-            npx electron-builder --mac dmg zip --arm64 --x64
+            npx electron-builder --mac dmg zip --arm64 --x64 --publish never
           elif [ "$ARCH_LINE" = "arm64" ]; then
-            npx electron-builder --mac dmg zip --arm64
+            npx electron-builder --mac dmg zip --arm64 --publish never
           elif [ "$ARCH_LINE" = "x86_64" ]; then
-            npx electron-builder --mac dmg zip --x64
+            npx electron-builder --mac dmg zip --x64 --publish never
           else
             echo "The DMG binary architecture was not recognized."
             exit 1

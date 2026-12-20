@@ -6,6 +6,7 @@ import {
   alignUserAgent,
   chromeBrands,
   generateFingerprint,
+  localeForCountry,
   resolveLaunchFingerprint
 } from './generate'
 
@@ -109,5 +110,25 @@ describe('resolveLaunchFingerprint', () => {
     expect(resolved.fingerprint.locale).toBe('')
     expect(resolved.fingerprint.timezone).not.toBe('America/New_York')
     expect(resolved.warnings.join(' ')).toMatch(/will not be used/)
+  })
+
+  it('falls back unknown countries to en-CC and warns on a cross-OS font list', () => {
+    expect(localeForCountry('NZ')).toBe('en-NZ')
+    expect(localeForCountry('DE')).toBe('de-DE')
+    expect(localeForCountry(null)).toBeNull()
+    const fp = generateFingerprint({ os: 'windows', seed: 'fonts' })
+    fp.fonts = ['Helvetica Neue', 'Menlo', 'PingFang SC']
+    const resolved = resolveLaunchFingerprint(fp, {
+      proxyCountry: 'NZ',
+      proxied: true,
+      systemTimezone: 'UTC',
+      systemLocale: 'en-US',
+      chromeVersion: CHROME_FULL_VERSION
+    })
+    expect(resolved.fingerprint.locale).toBe('en-NZ')
+    expect(resolved.warnings.join(' ')).toMatch(/font/)
+    const intel = generateFingerprint({ os: 'macos-intel', seed: 'intel-map' })
+    expect(intel.os).toBe('macos-arm')
+    expect(intel.clientHints.architecture).toBe('arm')
   })
 })

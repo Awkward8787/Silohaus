@@ -1,23 +1,28 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { routeApi } from '../shared/api/route'
 import type { LaunchResponse, ProfileDraft, ProfileListItem, SilohausApi, Snapshot } from '../shared/bridge'
 import { pageConfig, renderCheckPage } from '../shared/fingerprint/check-page'
 import { checkExtensionUrl } from '../shared/fingerprint/extension-page'
-import { CHROME_FULL_VERSION, generateFingerprint, resolveLaunchFingerprint } from '../shared/fingerprint/generate'
+import { CHROME_FULL_VERSION, generateFingerprint, hostFingerprintOs, resolveLaunchFingerprint } from '../shared/fingerprint/generate'
 import { FINGERPRINT_ENGINE_LABEL } from '../shared/fingerprint/engine'
 import { parseCookies, formatCookies } from '../shared/cookies/convert'
 import { chromeStoreId } from '../shared/extensions/crx'
 import { launchGate } from '../shared/proxy/guard'
 import { parseProxy, parseProxyList, upstreamProxyUrl } from '../shared/proxy/parse'
-import { readDnsLeak } from '../shared/dns/leak'
+import { readDirectBaseline, readDnsLeak, type DirectBaseline } from '../shared/dns/leak'
+import { buildLaunchArgs } from '../shared/launch/args'
+import { verifyLaunchLocks } from '../shared/launch/locks'
 import { mapPool, runProxyCheck } from '../shared/proxy/check'
 import { proxyFreshness } from '../shared/proxy/status'
 import type { CheckResult, Fingerprint } from '../shared/types'
 import { startApiServer } from './api/server'
 import { preparePage } from './browser/cdp'
-import { chromeVersion, launchChromium, profilePaths } from './browser/launch'
+import { chromiumHashMatches } from './browser/integrity'
+import { chromeVersion, launchChromium, profilePaths, sweepStaleLocks } from './browser/launch'
+import { createLicenseClient } from './license/client'
+import { checkForAppUpdate } from './updates'
 import { engineBlock, locateBrowser, missingEngineMessage } from './browser/locate'
 import { writeProfileFiles } from './browser/profile-files'
 import { stageExtension } from './browser/stage'
@@ -31,7 +36,9 @@ interface Session {
   pid: number
   debugPort: number
   wsEndpoint: string
-  forwarder: { port: number; close: () => Promise<void> } | null
+  forwarder: { port: number; token: string; close: () => Promise<void> } | null
+  cdp: { close: () => void } | null
+  stopping: boolean
   live: 'checking' | 'ok' | 'lost' | 'direct'
   exitIp: string | null
   country: string | null
@@ -45,7 +52,7 @@ interface Session {
 }
 
 export interface Backend {
-  api: Omit<SilohausApi, 'onEvent'>
+  api: Omit<SilohausApi, 'onEvent' | 'onCommand'>
   close: () => Promise<void>
   notify: () => void
   setNotifier: (notify: () => void) => void
@@ -57,6 +64,7 @@ export function createBackend(options: {
   extensionSource: string
   resourcesDir: string
   version: string
+  packaged?: boolean
   safeStorage?: SafeStorageLike
   encryptionAvailable?: boolean
   sandbox?: boolean
@@ -73,6 +81,10 @@ export function createBackend(options: {
   const store = createStore(db, secrets)
   store.ensureToken()
   const sessions = new Map<string, Session>()
+  const inflight = new Map<string, Promise<LaunchResponse>>()
+  sweepStaleLocks(join(options.userData, 'locks'))
+  const license = createLicenseClient({ file: join(options.userData, 'license.json') })
+  let baselineCache: { value: DirectBaseline; at: number } | null = null
   let notifier: () => void = () => undefined
   let apiServer: { close: () => Promise<void> } | null = null
   let apiError: string | null = null
@@ -99,6 +111,10 @@ export function createBackend(options: {
     changed()
   }
   let directCache: { ip: string; at: number } | null = null
+  function writableMessage(): string | null {
+    const status = license.status()
+    return status.readonly ? status.message : null
+  }
   const purged = store.purgeTrash(store.getSettings().trashHours * 60 * 60 * 1000)
   for (const id of purged) removeProfileDir(options.userData, id)
 
@@ -114,6 +130,7 @@ export function createBackend(options: {
       return {
         ...row,
         running: Boolean(session),
+        starting: inflight.has(row.id),
         error: session?.live === 'lost' ? 'Proxy lost' : row.error,
         proxyLabel: proxy ? `${proxy.protocol}://${proxy.host}:${proxy.port}` : null,
         proxyFreshness: proxyFreshness(proxy?.check ?? null, Date.now()),
@@ -144,31 +161,55 @@ export function createBackend(options: {
         proxies: store.listProxies().length
       },
       apiError,
-      engine: engineReport
+      engine: engineReport,
+      license: license.status()
     }
   }
 
   async function directIp(): Promise<string | null> {
-    if (directCache && Date.now() - directCache.at < 5 * 60 * 1000) return directCache.ip
+    const baseline = await directBaseline()
+    return baseline.directIp
+  }
+
+  async function directBaseline(): Promise<DirectBaseline> {
+    const read = await readDirectBaseline({
+      cache: baselineCache,
+      fetchText: async (url) => {
+        const response = await fetch(url, { signal: AbortSignal.timeout(4000) })
+        return { status: response.status, body: await response.text() }
+      }
+    })
+    baselineCache = read.cache
+    if (read.baseline.directIp) {
+      directCache = { ip: read.baseline.directIp, at: Date.now() }
+      return read.baseline
+    }
+    if (directCache && Date.now() - directCache.at < 5 * 60 * 1000) {
+      return { ...read.baseline, directIp: directCache.ip }
+    }
     try {
       const response = await fetch('https://ipinfo.io/json', { signal: AbortSignal.timeout(4000) })
       const body = (await response.json()) as { ip?: string }
-      if (!body.ip) return null
-      directCache = { ip: body.ip, at: Date.now() }
-      return body.ip
+      if (body.ip) {
+        directCache = { ip: body.ip, at: Date.now() }
+        return { ...read.baseline, directIp: body.ip }
+      }
     } catch {
-      return null
+      /* The direct address stays unknown. Launch then fails closed. */
     }
+    return read.baseline
   }
 
   async function checkParsed(parsed: ReturnType<typeof parseProxy>, compareDirect: boolean): Promise<CheckResult> {
     const settings = store.getSettings()
-    const ownIp = compareDirect ? await directIp() : null
+    const baseline = compareDirect ? await directBaseline() : null
+    const ownIp = baseline?.directIp ?? null
     const result = await runProxyCheck({
       proxy: parsed,
       timeoutMs: settings.checkTimeoutMs,
       compareDirectIp: compareDirect,
       directIp: ownIp,
+      directIpRequired: compareDirect,
       transport: { fetchGeo: (proxy, url, timeoutMs) => fetchThrough(proxy, url, timeoutMs) }
     })
     result.dns = await readDnsLeak({
@@ -177,6 +218,8 @@ export function createBackend(options: {
       exitAsn: result.asn,
       exitIsp: result.isp,
       directIp: ownIp,
+      directResolverIp: baseline?.directResolverIp,
+      directResolverAsn: baseline?.directResolverAsn,
       fetchText: async (url) => {
         const response = await fetchThrough(parsed, url, settings.checkTimeoutMs)
         return { status: response.status, body: response.body }
@@ -188,7 +231,7 @@ export function createBackend(options: {
   async function fetchThrough(proxy: ReturnType<typeof parseProxy>, url: string, timeoutMs: number) {
     const forwarder = await startForwarder(upstreamProxyUrl(proxy))
     try {
-      const response = await fetchViaForwarder(forwarder.port, url, timeoutMs)
+      const response = await fetchViaForwarder(forwarder.port, url, timeoutMs, forwarder.token)
       if (response.status === 407) throw Object.assign(new Error('407'), { status: 407, code: 'AUTH' })
       if (response.status >= 500) {
         const probed = await probeUpstream(proxy, Math.min(timeoutMs, 3000))
@@ -201,6 +244,20 @@ export function createBackend(options: {
   }
 
   async function startProfile(id: string, extra: { launchAnyway?: boolean; headless?: boolean; flags?: string } = {}): Promise<LaunchResponse> {
+    const pending = inflight.get(id)
+    if (pending) return pending
+    const job = launchProfile(id, extra).finally(() => {
+      inflight.delete(id)
+      changed()
+    })
+    inflight.set(id, job)
+    changed()
+    return job
+  }
+
+  async function launchProfile(id: string, extra: { launchAnyway?: boolean; headless?: boolean; flags?: string } = {}): Promise<LaunchResponse> {
+    const denied = writableMessage()
+    if (denied) return { ok: false, action: 'block', message: denied }
     const profile = store.getProfile(id)
     if (!profile) return { ok: false, message: 'Profile not found' }
     const existing = sessions.get(id)
@@ -209,12 +266,27 @@ export function createBackend(options: {
     }
     const settings = store.getSettings()
     const parsed = profile.proxyId ? store.proxySecrets(profile.proxyId) : null
-    let forwarder: { port: number; close: () => Promise<void> } | null = null
+    if (!parsed) {
+      const early = launchGate({
+        globalRequired: settings.requireProxy,
+        globalMode: settings.guardMode,
+        profileOverride: profile.requireProxy,
+        hasProxy: false,
+        checkOk: false,
+        launchAnyway: Boolean(extra.launchAnyway)
+      })
+      if (early.action !== 'allow') return { ok: false, action: early.action, message: early.message }
+    }
+    let forwarder: { port: number; token: string; close: () => Promise<void> } | null = null
+    let handedOff = false
     let check: CheckResult | null = null
     let ownIp: string | null = null
+    let baseline: DirectBaseline | null = null
+    try {
     if (parsed) {
       forwarder = await startForwarder(upstreamProxyUrl(parsed))
-      ownIp = await directIp()
+      baseline = await directBaseline()
+      ownIp = baseline.directIp
       try {
         check = await runProxyCheck({
           proxy: parsed,
@@ -223,7 +295,7 @@ export function createBackend(options: {
           directIp: ownIp,
           transport: {
             fetchGeo: async (_proxy, url, timeoutMs) => {
-              const response = await fetchViaForwarder(forwarder!.port, url, timeoutMs)
+              const response = await fetchViaForwarder(forwarder!.port, url, timeoutMs, forwarder!.token)
               if (response.status === 407) throw Object.assign(new Error('407'), { status: 407, code: 'AUTH' })
               return response
             }
@@ -235,8 +307,10 @@ export function createBackend(options: {
           exitAsn: check.asn,
           exitIsp: check.isp,
           directIp: ownIp,
+          directResolverIp: baseline?.directResolverIp,
+          directResolverAsn: baseline?.directResolverAsn,
           fetchText: async (url) => {
-            const response = await fetchViaForwarder(forwarder!.port, url, settings.checkTimeoutMs)
+            const response = await fetchViaForwarder(forwarder!.port, url, settings.checkTimeoutMs, forwarder!.token)
             return { status: response.status, body: response.body }
           }
         })
@@ -255,25 +329,8 @@ export function createBackend(options: {
           dnsDetail: message,
           launchAnyway: Boolean(extra.launchAnyway)
         })
-        await forwarder.close()
-        forwarder = null
         return { ok: false, action: guardOn.action === 'allow' ? 'block' : guardOn.action, message: guardOn.message ?? message }
       }
-    }
-    const decision = launchGate({
-      globalRequired: settings.requireProxy,
-      globalMode: settings.guardMode,
-      profileOverride: profile.requireProxy,
-      hasProxy: Boolean(parsed),
-      checkOk: parsed ? Boolean(check?.ok) : false,
-      checkDetail: check?.dns?.verdict === 'leak' ? check.dns.detail : check?.failureDetail ?? undefined,
-      launchAnyway: Boolean(extra.launchAnyway),
-      dnsVerdict: check?.dns?.verdict,
-      dnsDetail: check?.dns?.detail
-    })
-    if (decision.action !== 'allow') {
-      await forwarder?.close()
-      return { ok: false, action: decision.action, message: decision.message, failureReason: check?.failureReason ?? null }
     }
     const locateInput = {
       platform: process.platform,
@@ -283,15 +340,9 @@ export function createBackend(options: {
       envPath: process.env.SILOHAUS_CHROMIUM
     }
     const blocked = engineBlock(locateInput)
-    if (blocked) {
-      await forwarder?.close()
-      return { ok: false, message: missingEngineMessage(blocked, true) }
-    }
+    if (blocked) return { ok: false, message: missingEngineMessage(blocked, true) }
     const located = locateBrowser(locateInput)
-    if (!located) {
-      await forwarder?.close()
-      return { ok: false, message: missingEngineMessage(settings.chromiumPath) }
-    }
+    if (!located) return { ok: false, message: missingEngineMessage(settings.chromiumPath) }
     const version = (await chromeVersion(located.path)) ?? CHROME_FULL_VERSION
     const resolved = resolveLaunchFingerprint(profile.fingerprint, {
       proxyTimezone: check?.timezone,
@@ -303,10 +354,7 @@ export function createBackend(options: {
       chromeVersion: version,
       proxied: Boolean(parsed)
     })
-    if (parsed && resolved.geoSyncBlocked) {
-      await forwarder?.close()
-      return { ok: false, action: 'block', message: resolved.warnings.join(' ') }
-    }
+    if (parsed && resolved.geoSyncBlocked) return { ok: false, action: 'block', message: resolved.warnings.join(' ') }
     const paths = profilePaths(options.userData, id)
     const config = pageConfig(resolved.fingerprint, {
       proxy: Boolean(parsed),
@@ -326,25 +374,69 @@ export function createBackend(options: {
       }
     }
     writeProfileFiles(paths.userDataDir, profile.storage.bookmarks ? profile.bookmarks : [], profile.storage, Boolean(parsed))
-    const key = randomBytes(16).toString('hex')
-    const urls = [
-      ...(profile.openCheck ? [checkExtensionUrl()] : []),
-      ...profile.startPages
-    ]
+    let preferences: Record<string, unknown> | null = null
     try {
-      const handle = await launchChromium({
-        binary: located.path,
-        userDataDir: paths.userDataDir,
-        lockFile: paths.lockFile,
-        fingerprint: resolved.fingerprint,
-        proxyPort: forwarder?.port ?? null,
-        extensionDir: extensionPaths.join(','),
-        extraSwitches: [profile.launchSwitches, extra.flags ?? ''].filter(Boolean).join(' '),
-        headless: Boolean(extra.headless),
-        sandbox: options.sandbox !== false && process.env.SILOHAUS_NO_SANDBOX !== '1',
-        startUrl: 'about:blank'
-      })
-      await preparePage({
+      preferences = JSON.parse(readFileSync(join(paths.userDataDir, 'Default', 'Preferences'), 'utf8')) as Record<string, unknown>
+    } catch {
+      preferences = null
+    }
+    const bundled = located.source === 'bundled'
+    const chromiumVerified = bundled ? await chromiumHashMatches(located.path, process.platform) : true
+    const preview = buildLaunchArgs({
+      userDataDir: paths.userDataDir,
+      fingerprint: resolved.fingerprint,
+      proxyPort: forwarder?.port ?? null,
+      proxyToken: forwarder?.token,
+      debugPort: 0,
+      extensionDir: extensionPaths.join(','),
+      extraSwitches: [profile.launchSwitches, extra.flags ?? ''].filter(Boolean).join(' '),
+      headless: Boolean(extra.headless),
+      sandbox: options.sandbox !== false && process.env.SILOHAUS_NO_SANDBOX !== '1',
+      startUrl: 'about:blank'
+    })
+    const locks = verifyLaunchLocks({
+      args: preview,
+      proxyPort: forwarder?.port ?? null,
+      token: forwarder?.token,
+      upstreamUrl: parsed ? upstreamProxyUrl(parsed) : null,
+      preferences: parsed ? preferences ?? {} : null,
+      chromiumVerified
+    })
+    const decision = launchGate({
+      globalRequired: settings.requireProxy,
+      globalMode: settings.guardMode,
+      profileOverride: profile.requireProxy,
+      hasProxy: Boolean(parsed),
+      checkOk: parsed ? Boolean(check?.ok) : false,
+      checkDetail: check?.dns?.verdict === 'leak' ? check.dns.detail : check?.failureDetail ?? undefined,
+      launchAnyway: Boolean(extra.launchAnyway),
+      dnsVerdict: check?.dns?.verdict,
+      dnsDetail: check?.dns?.detail,
+      locksOk: parsed ? locks.ok : true,
+      locksDetail: locks.failures.join(' '),
+      directLookupFailed: Boolean(parsed && settings.compareDirectIp && !ownIp)
+    })
+    if (decision.action !== 'allow') {
+      return { ok: false, action: decision.action, message: decision.message, failureReason: check?.failureReason ?? null }
+    }
+    const key = randomBytes(16).toString('hex')
+    const urls = [...(profile.openCheck ? [checkExtensionUrl()] : []), ...profile.startPages]
+    const handle = await launchChromium({
+      binary: located.path,
+      userDataDir: paths.userDataDir,
+      lockFile: paths.lockFile,
+      fingerprint: resolved.fingerprint,
+      proxyPort: forwarder?.port ?? null,
+      proxyToken: forwarder?.token,
+      extensionDir: extensionPaths.join(','),
+      extraSwitches: [profile.launchSwitches, extra.flags ?? ''].filter(Boolean).join(' '),
+      headless: Boolean(extra.headless),
+      sandbox: options.sandbox !== false && process.env.SILOHAUS_NO_SANDBOX !== '1',
+      startUrl: 'about:blank'
+    })
+    let cdp: { close: () => void }
+    try {
+      cdp = await preparePage({
         wsEndpoint: handle.wsEndpoint,
         fingerprint: resolved.fingerprint,
         proxy: Boolean(parsed),
@@ -352,40 +444,44 @@ export function createBackend(options: {
         cookies: profile.storage.cookies ? store.exportCookies(id) : [],
         urls
       })
-      const session: Session = {
-        profileId: id,
-        pid: handle.pid,
-        debugPort: handle.debugPort,
-        wsEndpoint: handle.wsEndpoint,
-        forwarder,
-        live: parsed ? (check?.ok ? 'ok' : 'lost') : 'direct',
-        exitIp: check?.exitIp ?? null,
-        country: check?.country ?? null,
-        exitAsn: check?.asn ?? null,
-        exitIsp: check?.isp ?? null,
-        directIp: ownIp,
-        key,
-        fingerprint: resolved.fingerprint,
-        stopHandle: (force) => handle.stop(force)
-      }
-      sessions.set(id, session)
-      store.markLaunch(id, check && !check.ok ? check.failureDetail : null)
-      armRecheck(session, parsed, profile.proxyId)
-      changed()
-      return {
-        ok: true,
-        profileId: id,
-        wsEndpoint: handle.wsEndpoint,
-        debugPort: handle.debugPort,
-        exitIp: session.exitIp,
-        country: session.country
-      }
     } catch (error) {
-      await forwarder?.close()
+      await handle.stop(true)
+      throw error
+    }
+    const session: Session = {
+      profileId: id,
+      pid: handle.pid,
+      debugPort: handle.debugPort,
+      wsEndpoint: handle.wsEndpoint,
+      forwarder,
+      cdp,
+      stopping: false,
+      live: parsed ? (check?.ok ? 'ok' : 'lost') : 'direct',
+      exitIp: check?.exitIp ?? null,
+      country: check?.country ?? null,
+      exitAsn: check?.asn ?? null,
+      exitIsp: check?.isp ?? null,
+      directIp: ownIp,
+      key,
+      fingerprint: resolved.fingerprint,
+      stopHandle: (force) => handle.stop(force)
+    }
+    handle.onExit(() => {
+      if (!session.stopping) void finishSession(id)
+    })
+    sessions.set(id, session)
+    handedOff = true
+    store.markLaunch(id, check && !check.ok ? check.failureDetail : null)
+    armRecheck(session, parsed, profile.proxyId)
+    changed()
+    return { ok: true, profileId: id, wsEndpoint: handle.wsEndpoint, debugPort: handle.debugPort, exitIp: session.exitIp, country: session.country }
+    } catch (error) {
       const message = error instanceof Error ? error.message : 'Launch failed'
       store.setError(id, message)
       changed()
       return { ok: false, message }
+    } finally {
+      if (!handedOff) await forwarder?.close().catch(() => undefined)
     }
   }
 
@@ -411,7 +507,7 @@ export function createBackend(options: {
       transport: {
         fetchGeo: async (_proxy, url, timeoutMs) => {
           if (!session.forwarder) throw Object.assign(new Error('Forwarder is closed'), { code: 'FORWARDER' })
-          return fetchViaForwarder(session.forwarder.port, url, timeoutMs)
+          return fetchViaForwarder(session.forwarder.port, url, timeoutMs, session.forwarder.token)
         }
       }
     })
@@ -423,29 +519,53 @@ export function createBackend(options: {
     changed()
   }
 
-  async function stopProfile(id: string, force = false) {
+  async function finishSession(id: string, force = false) {
     const session = sessions.get(id)
-    const profile = store.getProfile(id)
-    if (session?.timer) clearInterval(session.timer)
-    if (session) {
-      await session.stopHandle(force)
-      await session.forwarder?.close()
-      sessions.delete(id)
+    if (!session || session.stopping) return
+    session.stopping = true
+    if (session.timer) clearInterval(session.timer)
+    try {
+      session.cdp?.close()
+    } catch {
+      /* The debugging socket is already closed. */
     }
+    await session.stopHandle(force).catch(() => undefined)
+    await session.forwarder?.close().catch(() => undefined)
+    sessions.delete(id)
+    rmSync(profilePaths(options.userData, id).lockFile, { force: true })
+    const profile = store.getProfile(id)
     if (profile?.oneTime) store.trash([id])
     changed()
   }
 
-  const api: Omit<SilohausApi, 'onEvent'> = {
+  async function stopProfile(id: string, force = false) {
+    if (sessions.has(id)) await finishSession(id, force)
+    else {
+      const profile = store.getProfile(id)
+      if (profile?.oneTime) {
+        store.trash([id])
+        changed()
+      }
+    }
+  }
+
+  function requireWritable() {
+    const message = writableMessage()
+    if (message) throw new Error(message)
+  }
+
+  const api: Omit<SilohausApi, 'onEvent' | 'onCommand'> = {
     snapshot: async () => snapshot(),
     getProfile: async (id) => store.getProfile(id),
     saveProfile: async (draft, id) => {
+      requireWritable()
       const input = draftToInput(draft)
       const saved = id ? store.updateProfile(id, input) : store.createProfile(input)
       changed()
       return saved
     },
     cloneProfile: async (id) => {
+      requireWritable()
       const current = store.getProfile(id)
       if (!current) throw new Error('Profile not found')
       const copy = store.createProfile(draftToInput({ ...current, name: `Copy of ${current.name}` }))
@@ -455,6 +575,7 @@ export function createBackend(options: {
       return store.getProfile(copy.id)!
     },
     trash: async (ids) => {
+      requireWritable()
       for (const id of ids) if (sessions.has(id)) await stopProfile(id, true)
       store.trash(ids)
       changed()
@@ -475,6 +596,26 @@ export function createBackend(options: {
     },
     start: (id, launchAnyway) => startProfile(id, { launchAnyway }),
     stop: (id, force) => stopProfile(id, force),
+    startMany: async (ids) => {
+      const results = []
+      for (const id of ids) results.push(await startProfile(id))
+      return results
+    },
+    stopMany: async (ids) => {
+      for (const id of ids) await stopProfile(id)
+    },
+    licenseStatus: async () => license.status(),
+    activateLicense: async (input: { email: string; key: string }) => {
+      const status = await license.activate(input)
+      changed()
+      return status
+    },
+    refreshLicense: async () => {
+      const status = await license.refresh()
+      changed()
+      return status
+    },
+    checkForUpdates: async () => checkForAppUpdate({ packaged: Boolean(options.packaged) }),
     exportProfiles: async (ids) => {
       const payload = JSON.stringify(
         ids.map((id) => store.getProfile(id)).filter((item) => item !== null).map((item) => ({ ...item, fingerprint: item.fingerprint })),
@@ -672,6 +813,38 @@ export function createBackend(options: {
             }
             if (typeof body.proxy === 'string') return checkParsed(parseProxy(body.proxy), Boolean(body.compare_direct))
             return { ok: false, failureDetail: 'Provide a proxy id or a proxy string' }
+          },
+          listProfiles: () => toList(false),
+          getProfile: (profileId) => store.getProfile(profileId),
+          createProfile: async (body) => {
+            requireWritable()
+            const requested = body.os === 'windows' || body.os === 'macos-arm' || body.os === 'macos-intel' ? body.os : hostFingerprintOs()
+            const fingerprint = generateFingerprint({
+              os: requested,
+              seed: typeof body.seed === 'string' ? body.seed : undefined
+            })
+            const profile = store.createProfile({
+              ...blankDraft(fingerprint),
+              name: typeof body.name === 'string' && body.name ? body.name : 'Profile'
+            })
+            changed()
+            return profile
+          },
+          updateProfile: async (profileId, body) => {
+            requireWritable()
+            const current = store.getProfile(profileId)
+            if (!current) return { error: 'Profile not found' }
+            const input = draftToInput({ ...current, name: typeof body.name === 'string' ? body.name : current.name, notes: typeof body.notes === 'string' ? body.notes : current.notes })
+            const saved = store.updateProfile(profileId, input)
+            changed()
+            return saved
+          },
+          deleteProfile: async (profileId) => {
+            requireWritable()
+            if (sessions.has(profileId)) await stopProfile(profileId, true)
+            store.trash([profileId])
+            changed()
+            return { ok: true }
           },
           fingerprint: (id, key) => {
             const session = sessions.get(id)

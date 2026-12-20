@@ -46,7 +46,12 @@ describe('launch args', () => {
       '--disable-quic',
       '--dns-over-https-mode=secure',
       '--disable-features=DnsOverHttps',
-      '--enable-features=AsyncDns'
+      '--enable-features=AsyncDns',
+      '--remote-debugging-address=0.0.0.0',
+      '--remote-debugging-pipe',
+      '--remote-allow-origins=*',
+      '--proxy-resolver-factory=1',
+      '--enable-quic'
     ]
     const sanitized = sanitizeSwitches(`--enable-automation --foo ${blocked.join(' ')}`)
     expect(sanitized.rejected).toEqual(expect.arrayContaining(['--enable-automation', ...blocked]))

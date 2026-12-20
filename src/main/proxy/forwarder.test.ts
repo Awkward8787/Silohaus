@@ -19,7 +19,7 @@ describe('forwarder', () => {
     const port = await listen(target)
     const forwarder = await startForwarder('http://127.0.0.1:1')
     try {
-      await expect(fetchViaForwarder(forwarder.port, `http://127.0.0.1:${port}/`, 1500)).rejects.toThrow()
+      await expect(fetchViaForwarder(forwarder.port, `http://127.0.0.1:${port}/`, 1500, forwarder.token)).rejects.toThrow()
     } finally {
       await forwarder.close()
       target.close()
@@ -48,7 +48,7 @@ describe('forwarder', () => {
     const upstreamPort = await listen(upstream)
     const forwarder = await startForwarder(`http://ada:secret-pass@127.0.0.1:${upstreamPort}`)
     try {
-      const response = await fetchViaForwarder(forwarder.port, `http://127.0.0.1:${targetPort}/hello`, 2000)
+      const response = await fetchViaForwarder(forwarder.port, `http://127.0.0.1:${targetPort}/hello`, 2000, forwarder.token)
       expect(response.status).toBe(200)
       expect(response.body).toBe('ok')
     } finally {

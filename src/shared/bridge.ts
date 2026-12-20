@@ -19,6 +19,23 @@ export interface ProfileListItem extends ProfileSummary {
   live: 'checking' | 'ok' | 'lost' | 'direct' | null
   exitIp: string | null
   country: string | null
+  starting: boolean
+}
+
+export interface LicenseView {
+  state: 'dev' | 'active' | 'grace' | 'readonly' | 'missing'
+  email: string | null
+  keyHint: string | null
+  expiresAt: number | null
+  message: string
+  readonly: boolean
+  renewUrl: string
+}
+
+export interface UpdateView {
+  state: 'unavailable' | 'current' | 'available' | 'error'
+  message: string
+  version?: string
 }
 
 export interface ProfileDetail {
@@ -100,6 +117,7 @@ export interface Snapshot {
   counts: { profiles: number; running: number; trash: number; proxies: number }
   apiError: string | null
   engine: { label: string; version: string | null; path: string | null }
+  license: LicenseView
 }
 
 export interface LaunchResponse {
@@ -132,6 +150,12 @@ export interface SilohausApi {
   bulk(ids: string[], patch: BulkPatch): Promise<void>
   start(id: string, launchAnyway?: boolean): Promise<LaunchResponse>
   stop(id: string, force?: boolean): Promise<void>
+  startMany(ids: string[]): Promise<LaunchResponse[]>
+  stopMany(ids: string[]): Promise<void>
+  licenseStatus(): Promise<LicenseView>
+  activateLicense(input: { email: string; key: string }): Promise<LicenseView>
+  refreshLicense(): Promise<LicenseView>
+  checkForUpdates(): Promise<UpdateView>
   exportProfiles(ids: string[]): Promise<string>
   setPassword(id: string, password: string | null): Promise<void>
   importCookies(id: string, text: string): Promise<number>
@@ -155,4 +179,5 @@ export interface SilohausApi {
   updateSettings(patch: Partial<Settings>): Promise<Settings>
   regenerateToken(): Promise<string>
   onEvent(listener: () => void): () => void
+  onCommand(listener: (command: string) => void): () => void
 }

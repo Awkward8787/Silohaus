@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import type { ProfileDetail, ProfileDraft, Snapshot } from '../../shared/bridge'
 import { CORES, OS_VERSIONS, SCREENS, chromeDeviceMemory } from '../../shared/fingerprint/catalog'
 import { newFingerprintSeed } from '../../shared/fingerprint/engine'
-import { generateFingerprint } from '../../shared/fingerprint/generate'
+import { generateFingerprint, hostFingerprintOs } from '../../shared/fingerprint/generate'
 import type { Fingerprint, OsKind } from '../../shared/types'
 import { backend } from '../api'
-import { MarkGlyph, swatch } from '../App'
+import { MarkGlyph, swatchClass } from '../App'
+import { ConfirmDialog, runTask, SelectBox } from '../ui'
 
 const TABS = ['General', 'Proxy', 'Fingerprint', 'Storage', 'Cookies', 'Extensions', 'Security'] as const
 const COLORS = ['clay', 'moss', 'sand', 'tide', 'plum', 'ink']
@@ -18,17 +19,25 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
   const [cookieText, setCookieText] = useState('')
   const [folderName, setFolderName] = useState('')
   const [tagName, setTagName] = useState('')
+  const [saved, setSaved] = useState('')
+  const [discard, setDiscard] = useState(false)
   const dialogRef = useRef<HTMLElement>(null)
+  const closeRef = useRef<() => void>(() => undefined)
 
   useEffect(() => {
     if (!profileId) {
-      setDraft(blank(generateFingerprint({ os: 'windows' })))
+      const next = blank(generateFingerprint({ os: hostFingerprintOs() }))
+      setDraft(next)
+      setSaved(JSON.stringify(next))
       return
     }
     void backend().getProfile(profileId).then((profile) => {
-      if (profile) setDraft(toDraft(profile))
-    })
-  }, [profileId])
+      if (!profile) return
+      const next = toDraft(profile)
+      setDraft(next)
+      setSaved(JSON.stringify(next))
+    }).catch((error: unknown) => onError(error instanceof Error ? error.message : 'Could not open the profile'))
+  }, [profileId, onError])
 
   const drawerReady = draft !== null
   useEffect(() => {
@@ -36,9 +45,9 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
     if (!root) return
     const focusable = () =>
       [...root.querySelectorAll<HTMLElement>('button, input, select, textarea, [href], [tabindex]:not([tabindex="-1"])')].filter((item) => !item.hasAttribute('disabled'))
-    focusable()[0]?.focus()
+    root.querySelector<HTMLElement>('#profile-name')?.focus()
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') closeRef.current()
       if (event.key !== 'Tab') return
       const items = focusable()
       if (!items.length) return
@@ -54,7 +63,13 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
     }
     root.addEventListener('keydown', onKey)
     return () => root.removeEventListener('keydown', onKey)
-  }, [onClose, profileId, drawerReady])
+  }, [profileId, drawerReady])
+
+  function requestClose() {
+    if (draft && JSON.stringify(draft) !== saved) setDiscard(true)
+    else onClose()
+  }
+  closeRef.current = requestClose
 
   if (!draft) return null
   const fp = draft.fingerprint
@@ -77,12 +92,12 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
   }
 
   return (
-    <div className="scrim" onMouseDown={onClose}>
+    <div className="scrim" onMouseDown={requestClose}>
       <aside ref={dialogRef} className="drawer" role="dialog" aria-modal="true" aria-label={profileId ? 'Edit profile' : 'New profile'} onMouseDown={(event) => event.stopPropagation()}>
         <header>
           <h2>{profileId ? draft.name : 'New profile'}</h2>
           <div className="actions">
-            <button className="btn-quiet" type="button" onClick={onClose}>Cancel</button>
+            <button className="btn-quiet" type="button" onClick={requestClose}>Cancel</button>
             <button className="btn" type="button" onClick={() => void save()}>Save</button>
           </div>
         </header>
@@ -90,9 +105,11 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
           {TABS.map((item, index) => (
             <button
               key={item}
+              id={`tab-${item}`}
               type="button"
               role="tab"
               aria-selected={tab === item}
+              aria-controls={`panel-${item}`}
               tabIndex={tab === item ? 0 : -1}
               onClick={() => setTab(item)}
               onKeyDown={(event) => {
@@ -105,24 +122,24 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
             >{item}</button>
           ))}
         </div>
-        <div className="panel">
+        <div className="panel" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
           {tab === 'General' ? (
             <>
               <label className="field"><span>Name</span><input id="profile-name" value={draft.name} onChange={(event) => patch({ name: event.target.value })} /></label>
-              <div className="field"><span>Icon</span><div className="marks">{MARKS.map((mark) => COLORS.map((color) => (
-                <button key={`${mark}-${color}`} type="button" className="mark" style={{ background: swatch(color) }} aria-pressed={draft.icon === mark && draft.iconColor === color} aria-label={`${mark} ${color}`} onClick={() => patch({ icon: mark, iconColor: color })}>
+              <div className="field"><span>Mark</span><div className="marks">{MARKS.map((mark) => (
+                <button key={mark} type="button" className="mark" aria-pressed={draft.icon === mark} aria-label={mark} onClick={() => patch({ icon: mark })}>
                   <MarkGlyph id={mark} />
                 </button>
-              )))}</div></div>
+              ))}</div></div>
+              <div className="field"><span>Color</span><div className="marks">{COLORS.map((color) => (
+                <button key={color} type="button" className={`mark ${swatchClass(color)}`} aria-pressed={draft.iconColor === color} aria-label={color} onClick={() => patch({ iconColor: color })} />
+              ))}</div></div>
               <label className="field"><span>Folder</span>
-                <select value={draft.folderId ?? ''} onChange={(event) => patch({ folderId: event.target.value || null })}>
-                  <option value="">No folder</option>
-                  {snap.folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-                </select>
+                <SelectBox label="Folder" value={draft.folderId ?? ''} options={[{ value: '', label: 'No folder' }, ...snap.folders.map((folder) => ({ value: folder.id, label: folder.name }))]} onChange={(value) => patch({ folderId: value || null })} />
               </label>
               <div className="row2">
                 <input aria-label="New folder" value={folderName} placeholder="New folder" onChange={(event) => setFolderName(event.target.value)} />
-                <button className="btn-quiet" type="button" onClick={() => void backend().createFolder(folderName).then(() => setFolderName(''))}>Add folder</button>
+                <button className="btn-quiet" type="button" onClick={() => void runTask(() => backend().createFolder(folderName), { onError, onNotice }, 'Folder added', 'Could not add the folder').then((ok) => { if (ok) setFolderName('') })}>Add folder</button>
               </div>
               <div className="field"><span>Tags</span>
                 {snap.tags.map((tag) => (
@@ -133,7 +150,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
                 ))}
                 <div className="row2">
                   <input aria-label="New tag" value={tagName} placeholder="New tag" onChange={(event) => setTagName(event.target.value)} />
-                  <button className="btn-quiet" type="button" onClick={() => void backend().createTag(tagName, '#d5e2d6').then(() => setTagName(''))}>Add tag</button>
+                  <button className="btn-quiet" type="button" onClick={() => void runTask(() => backend().createTag(tagName, 'moss'), { onError, onNotice }, 'Tag added', 'Could not add the tag').then((ok) => { if (ok) setTagName('') })}>Add tag</button>
                 </div>
               </div>
               <label className="field"><span>Notes</span><textarea rows={4} value={draft.notes} onChange={(event) => patch({ notes: event.target.value })} /></label>
@@ -149,17 +166,10 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
           {tab === 'Proxy' ? (
             <>
               <label className="field"><span>Saved proxy</span>
-                <select value={draft.proxyId ?? ''} onChange={(event) => patch({ proxyId: event.target.value || null })}>
-                  <option value="">No proxy</option>
-                  {snap.proxies.map((proxy) => <option key={proxy.id} value={proxy.id}>{proxy.name} · {proxy.host}:{proxy.port}</option>)}
-                </select>
+                <SelectBox label="Saved proxy" value={draft.proxyId ?? ''} options={[{ value: '', label: 'No proxy' }, ...snap.proxies.map((proxy) => ({ value: proxy.id, label: `${proxy.name} · ${proxy.host}:${proxy.port}` }))]} onChange={(value) => patch({ proxyId: value || null })} />
               </label>
               <label className="field"><span>Require a working proxy</span>
-                <select value={draft.requireProxy} onChange={(event) => patch({ requireProxy: event.target.value as ProfileDraft['requireProxy'] })}>
-                  <option value="inherit">Use the setting in Settings</option>
-                  <option value="on">On for this profile</option>
-                  <option value="off">Off for this profile</option>
-                </select>
+                <SelectBox label="Require a working proxy" value={draft.requireProxy} options={[{ value: 'inherit', label: 'Use the setting in Settings' }, { value: 'on', label: 'On for this profile' }, { value: 'off', label: 'Off for this profile' }]} onChange={(value) => patch({ requireProxy: value })} />
                 <p className="help">When this is on, Silohaus checks the proxy through the local forwarder before the window opens.</p>
               </label>
             </>
@@ -168,16 +178,10 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
             <>
               <div className="row2">
                 <label className="field"><span>Operating system</span>
-                  <select disabled={Boolean(profileId)} value={fp.os} onChange={(event) => patch({ fingerprint: generateFingerprint({ os: event.target.value as OsKind }) })}>
-                    <option value="windows">Windows</option>
-                    <option value="macos-intel">macOS Intel</option>
-                    <option value="macos-arm">macOS Apple silicon</option>
-                  </select>
+                  <SelectBox label="Operating system" disabled={Boolean(profileId)} value={fp.os === 'macos-intel' ? 'macos-arm' : fp.os} options={[{ value: 'windows', label: 'Windows' }, { value: 'macos-arm', label: 'macOS' }]} onChange={(value) => patch({ fingerprint: generateFingerprint({ os: value as OsKind }) })} />
                 </label>
                 <label className="field"><span>OS version</span>
-                  <select disabled={Boolean(profileId)} value={fp.osVersion} onChange={(event) => patchFp({ osVersion: event.target.value, clientHints: { ...fp.clientHints, platformVersion: OS_VERSIONS[fp.os].find((item) => item.id === event.target.value)?.platformVersion ?? fp.clientHints.platformVersion } })}>
-                    {OS_VERSIONS[fp.os].map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                  </select>
+                  <SelectBox label="OS version" disabled={Boolean(profileId)} value={fp.osVersion} options={OS_VERSIONS[fp.os].map((item) => ({ value: item.id, label: item.label }))} onChange={(value) => patchFp({ osVersion: value, clientHints: { ...fp.clientHints, platformVersion: OS_VERSIONS[fp.os].find((item) => item.id === value)?.platformVersion ?? fp.clientHints.platformVersion } })} />
                 </label>
               </div>
               <p className="help">Engine: {snap.engine.label}. The seed is applied by that browser.{profileId ? ' The operating system stays fixed after the profile is created.' : ''}</p>
@@ -188,25 +192,18 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
               </div>
               <div className="row2">
                 <label className="field"><span>Brand</span>
-                  <select value={fp.brand === 'Edge' ? 'Edge' : 'Chrome'} onChange={(event) => patchFp({ brand: event.target.value === 'Edge' ? 'Edge' : 'Chrome' })}>
-                    <option>Chrome</option>
-                    <option>Edge</option>
-                  </select>
+                  <SelectBox label="Brand" value={fp.brand === 'Edge' ? 'Edge' : 'Chrome'} options={[{ value: 'Chrome', label: 'Chrome' }, { value: 'Edge', label: 'Edge' }]} onChange={(value) => patchFp({ brand: value === 'Edge' ? 'Edge' : 'Chrome' })} />
                 </label>
                 <label className="field"><span>Brand version</span><input value={fp.brandVersion || ''} onChange={(event) => patchFp({ brandVersion: event.target.value })} /></label>
               </div>
               <label className="field"><span>Screen</span>
-                <select value={fp.screen.id} onChange={(event) => patchFp({ screen: SCREENS[fp.os].find((item) => item.id === event.target.value) ?? fp.screen })}>
-                  {SCREENS[fp.os].map((item) => <option key={item.id} value={item.id}>{item.width}×{item.height} @{item.scale}</option>)}
-                </select>
+                <SelectBox label="Screen" value={fp.screen.id} options={SCREENS[fp.os].map((item) => ({ value: item.id, label: `${item.width}×${item.height} @${item.scale}` }))} onChange={(value) => patchFp({ screen: SCREENS[fp.os].find((item) => item.id === value) ?? fp.screen })} />
               </label>
               <ModeFields draft={draft} patchFp={patchFp} />
               <label className="field"><span>CPU cores</span>
-                <select value={fp.cores} onChange={(event) => patchFp({ cores: Number(event.target.value) })}>
-                  {CORES[fp.os].map((count) => <option key={count} value={count}>{count}</option>)}
-                </select>
+                <SelectBox label="CPU cores" value={fp.cores} options={CORES[fp.os].map((count) => ({ value: count, label: String(count) }))} onChange={(value) => patchFp({ cores: value })} />
               </label>
-              <p className="help">Device memory is 8, 16, or 32 GB, chosen from the engine seed. WebGL and GPU strings are also derived from that seed.</p>
+              <p className="help">The engine reports 8 GB of device memory, matching Chrome. WebGL and GPU strings come from the seed.</p>
               <label className="checkline"><input type="checkbox" checked={fp.spoofCanvas !== false} onChange={(event) => patchFp({ spoofCanvas: event.target.checked })} /><span>Spoof canvas</span></label>
               <label className="checkline"><input type="checkbox" checked={fp.spoofGpu !== false} onChange={(event) => patchFp({ spoofGpu: event.target.checked })} /><span>Spoof WebGL and GPU</span></label>
               <label className="checkline"><input type="checkbox" checked={fp.spoofAudio !== false} onChange={(event) => patchFp({ spoofAudio: event.target.checked })} /><span>Spoof audio</span></label>
@@ -218,28 +215,28 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
           {tab === 'Storage' ? (
             <>
               <p className="help">Cookies and saved passwords can be turned off for this profile. Other site data stays in the profile folder.</p>
-              {(['cookies', 'passwords'] as const).map((key) => (
+              {([['cookies', 'Save cookies'], ['passwords', 'Save passwords']] as const).map(([key, label]) => (
                 <label key={key} className="checkline">
                   <input type="checkbox" checked={draft.storage[key]} onChange={(event) => patch({ storage: { ...draft.storage, [key]: event.target.checked } })} />
-                  <span>{key}</span>
+                  <span>{label}</span>
                 </label>
               ))}
             </>
           ) : null}
           {tab === 'Cookies' ? (
             <>
-              <p className="help">{draft ? '' : ''}Paste JSON, Mozilla raw JSON, or a Netscape cookie file. {profileId ? `${draft.name} has ${cookieCount(snap, profileId)} stored cookies.` : 'Save the profile before importing.'}</p>
+              <p className="help">Paste JSON, Mozilla raw JSON, or a Netscape cookie file. {profileId ? `${draft.name} has ${cookieCount(snap, profileId)} stored cookies.` : 'Save the profile before importing.'}</p>
               <textarea rows={8} value={cookieText} aria-label="Cookie import" onChange={(event) => setCookieText(event.target.value)} />
               <div className="actions">
-                <button className="btn" type="button" disabled={!profileId} onClick={() => void backend().importCookies(profileId!, cookieText).then((count) => onNotice(`Imported ${count} cookies`))}>Import</button>
-                <button className="btn-quiet" type="button" disabled={!profileId} onClick={() => void backend().exportCookies(profileId!, 'json', password)}>Export JSON</button>
-                <button className="btn-quiet" type="button" disabled={!profileId} onClick={() => void backend().exportCookies(profileId!, 'netscape', password)}>Export Netscape</button>
+                <button className="btn" type="button" disabled={!profileId} onClick={() => void runTask(async () => { const count = await backend().importCookies(profileId!, cookieText); onNotice(`Imported ${count} cookies`) }, { onError, onNotice }, undefined, 'Could not import cookies')}>Import</button>
+                <button className="btn-quiet" type="button" disabled={!profileId} onClick={() => void runTask(() => backend().exportCookies(profileId!, 'json', password), { onError, onNotice }, 'Exported JSON cookies', 'Could not export cookies. Check the profile password.')}>Export JSON</button>
+                <button className="btn-quiet" type="button" disabled={!profileId} onClick={() => void runTask(() => backend().exportCookies(profileId!, 'netscape', password), { onError, onNotice }, 'Exported Netscape cookies', 'Could not export cookies. Check the profile password.')}>Export Netscape</button>
               </div>
             </>
           ) : null}
           {tab === 'Extensions' ? (
             <>
-              <p className="help">Silohaus loads its own fingerprint script in every profile. Extensions you add here are loaded in addition.</p>
+              <p className="help">fingerprint-chromium applies the fingerprint in the browser. Extensions you add here load in addition.</p>
               {snap.extensions.map((extension) => (
                 <label key={extension.id} className="checkline">
                   <input type="checkbox" checked={draft.extensionIds.includes(extension.id)} onChange={(event) => patch({ extensionIds: event.target.checked ? [...draft.extensionIds, extension.id] : draft.extensionIds.filter((id) => id !== extension.id) })} />
@@ -258,6 +255,7 @@ export function ProfileDrawer({ snap, profileId, onClose, onError, onNotice }: {
           ) : null}
         </div>
       </aside>
+      {discard ? <ConfirmDialog title="Discard edits?" message="This profile has unsaved edits." confirmLabel="Discard" onCancel={() => setDiscard(false)} onConfirm={() => { setDiscard(false); onClose() }} /> : null}
     </div>
   )
 }
@@ -268,28 +266,16 @@ function ModeFields({ draft, patchFp }: { draft: ProfileDraft; patchFp: (partial
     <>
       <div className="row2">
         <label className="field"><span>Timezone</span>
-          <select value={fp.timezoneMode} onChange={(event) => patchFp({ timezoneMode: event.target.value as Fingerprint['timezoneMode'] })}>
-            <option value="ip">From the proxy IP</option>
-            <option value="system">This computer</option>
-            <option value="manual">Manual</option>
-          </select>
+          <SelectBox label="Timezone" value={fp.timezoneMode} options={[{ value: 'ip', label: 'From the proxy IP' }, { value: 'system', label: 'This computer' }, { value: 'manual', label: 'Manual' }]} onChange={(value) => patchFp({ timezoneMode: value })} />
         </label>
         <label className="field"><span>Locale</span>
-          <select value={fp.localeMode} onChange={(event) => patchFp({ localeMode: event.target.value as Fingerprint['localeMode'] })}>
-            <option value="ip">From the proxy country</option>
-            <option value="system">This computer</option>
-            <option value="manual">Manual</option>
-          </select>
+          <SelectBox label="Locale" value={fp.localeMode} options={[{ value: 'ip', label: 'From the proxy country' }, { value: 'system', label: 'This computer' }, { value: 'manual', label: 'Manual' }]} onChange={(value) => patchFp({ localeMode: value })} />
         </label>
       </div>
       {fp.timezoneMode === 'manual' ? <label className="field"><span>Timezone name</span><input value={fp.timezone} placeholder="Europe/Berlin" onChange={(event) => patchFp({ timezone: event.target.value })} /></label> : null}
       {fp.localeMode === 'manual' ? <label className="field"><span>Locale</span><input value={fp.locale} placeholder="en-US" onChange={(event) => patchFp({ locale: event.target.value, languages: [event.target.value, event.target.value.split('-')[0]] })} /></label> : null}
       <label className="field"><span>Geolocation</span>
-        <select value={fp.geolocationMode} onChange={(event) => patchFp({ geolocationMode: event.target.value as Fingerprint['geolocationMode'] })}>
-          <option value="ip">From the proxy IP</option>
-          <option value="system">Ask the browser, no override</option>
-          <option value="manual">Manual coordinates</option>
-        </select>
+        <SelectBox label="Geolocation" value={fp.geolocationMode} options={[{ value: 'ip', label: 'From the proxy IP' }, { value: 'system', label: 'Ask the browser, no override' }, { value: 'manual', label: 'Manual coordinates' }]} onChange={(value) => patchFp({ geolocationMode: value })} />
       </label>
       {draft.proxyId && (fp.timezoneMode === 'system' || fp.localeMode === 'system') ? <p className="help">This profile uses a proxy, and system timezone or language follows this computer. Choose the proxy IP or type a value before opening it.</p> : null}
       {fp.geolocationMode === 'manual' ? (
@@ -299,10 +285,7 @@ function ModeFields({ draft, patchFp }: { draft: ProfileDraft; patchFp: (partial
         </div>
       ) : null}
       <label className="field"><span>WebRTC</span>
-        <select value={fp.webrtc === 'disabled' ? 'disabled' : 'disable-udp'} onChange={(event) => patchFp({ webrtc: event.target.value as Fingerprint['webrtc'], blockUnproxiedUdp: true })}>
-          <option value="disable-udp">Altered / Proxied UDP only</option>
-          <option value="disabled">Disabled / Strict</option>
-        </select>
+        <SelectBox label="WebRTC" value={fp.webrtc === 'disabled' ? 'disabled' : 'disable-udp'} options={[{ value: 'disable-udp', label: 'Altered, proxied UDP only' }, { value: 'disabled', label: 'Disabled' }]} onChange={(value) => patchFp({ webrtc: value, blockUnproxiedUdp: true })} />
       </label>
     </>
   )

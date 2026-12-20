@@ -63,6 +63,31 @@ describe('runProxyCheck', () => {
     ).resolves.toMatchObject({ ok: false, failureReason: 'direct_match' })
   })
 
+  it('fails closed when a required direct IP lookup does not return', async () => {
+    const denied = await runProxyCheck({
+      proxy,
+      timeoutMs: 1000,
+      compareDirectIp: true,
+      directIpRequired: true,
+      directIp: null,
+      endpoints: ['https://ipinfo.io/json'],
+      transport: { fetchGeo: async () => ({ status: 200, latencyMs: 1, body: '{"ip":"203.0.113.8","country":"DE"}' }) }
+    })
+    expect(denied.failureReason).toBe('direct_unknown')
+    const allowed = await runProxyCheck({
+      proxy,
+      timeoutMs: 1000,
+      compareDirectIp: true,
+      directIpRequired: true,
+      directIp: null,
+      locksPassed: true,
+      acknowledgeUnknownDirect: true,
+      endpoints: ['https://ipinfo.io/json'],
+      transport: { fetchGeo: async () => ({ status: 200, latencyMs: 1, body: '{"ip":"203.0.113.8","country":"DE"}' }) }
+    })
+    expect(allowed.ok).toBe(true)
+  })
+
   it('stops on auth failure instead of trying to look healthy', () => {
     return expect(
       runProxyCheck({
@@ -78,6 +103,11 @@ describe('runProxyCheck', () => {
     expect(classifyProxyError(Object.assign(new Error('x'), { code: 'ABORT' })).reason).toBe('timeout')
     expect(classifyProxyError(Object.assign(new Error('x'), { code: 'ENOTFOUND' })).reason).toBe('dns')
     expect(classifyProxyError(Object.assign(new Error('407 nope'), { status: 407 })).reason).toBe('auth')
+    const fetched = classifyProxyError(Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED', message: 'connect ECONNREFUSED' } }))
+    expect(fetched.reason).toBe('refused')
+    expect(fetched.detail).not.toMatch(/fetch failed/)
+    const bare = classifyProxyError(new Error('fetch failed'))
+    expect(bare.detail).toBe('The proxy did not answer. Check the host, port, and credentials.')
   })
 
   it('reads ipinfo loc as coordinates', () => {

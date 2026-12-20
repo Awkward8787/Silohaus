@@ -4,9 +4,13 @@ export interface ThemeTokens {
   surface: string
   surface2: string
   ink: string
+  secondary: string
   muted: string
   line: string
+  lineStrong: string
   accent: string
+  accentHover: string
+  accentPressed: string
   accentInk: string
   ok: string
   warn: string
@@ -17,36 +21,44 @@ export interface ThemeTokens {
 
 export const themes: Record<'light' | 'dark', ThemeTokens> = {
   light: {
-    bg: '#f3f1eb',
-    sidebar: '#ebe6dc',
-    surface: '#fffcf8',
-    surface2: '#f7f4ee',
-    ink: '#111827',
-    muted: '#5c564c',
-    line: '#e3ddd3',
-    accent: '#1f4d3a',
-    accentInk: '#ffffff',
-    ok: '#0e5c34',
-    warn: '#7a4206',
-    bad: '#8e2424',
-    idle: '#5c564c',
-    focus: '#1f4d3a'
+    bg: '#F8FAFC',
+    sidebar: '#F1F4F9',
+    surface: '#FFFFFF',
+    surface2: '#F8FAFC',
+    ink: '#0B0F17',
+    secondary: '#334155',
+    muted: '#475569',
+    line: '#E2E8F0',
+    lineStrong: '#64748B',
+    accent: '#2563EB',
+    accentHover: '#1D4ED8',
+    accentPressed: '#1E40AF',
+    accentInk: '#FFFFFF',
+    ok: '#047857',
+    warn: '#B45309',
+    bad: '#B91C1C',
+    idle: '#475569',
+    focus: '#2563EB'
   },
   dark: {
-    bg: '#12110f',
-    sidebar: '#171614',
-    surface: '#1c1b18',
-    surface2: '#24221e',
-    ink: '#f4efe6',
-    muted: '#d2cbc0',
-    line: '#3a362f',
-    accent: '#e7c8a0',
-    accentInk: '#1c140c',
-    ok: '#9ed8b4',
-    warn: '#f0c27a',
-    bad: '#f3b2ac',
-    idle: '#d2cbc0',
-    focus: '#e7c8a0'
+    bg: '#0A0C10',
+    sidebar: '#0E1118',
+    surface: '#121722',
+    surface2: '#181E2B',
+    ink: '#F2F5FA',
+    secondary: '#B8C4D9',
+    muted: '#8B98AE',
+    line: '#1E2636',
+    lineStrong: '#6D7C96',
+    accent: '#4F8BFF',
+    accentHover: '#6EA0FF',
+    accentPressed: '#3B76F0',
+    accentInk: '#0A0C10',
+    ok: '#6EE7B7',
+    warn: '#F5C16C',
+    bad: '#FFB4B4',
+    idle: '#8B98AE',
+    focus: '#4F8BFF'
   }
 }
 
@@ -57,9 +69,13 @@ export function themeStyle(tokens: ThemeTokens): Record<string, string> {
     '--surface': tokens.surface,
     '--surface-2': tokens.surface2,
     '--ink': tokens.ink,
+    '--secondary': tokens.secondary,
     '--muted': tokens.muted,
     '--line': tokens.line,
+    '--line-strong': tokens.lineStrong,
     '--accent': tokens.accent,
+    '--accent-hover': tokens.accentHover,
+    '--accent-pressed': tokens.accentPressed,
     '--accent-ink': tokens.accentInk,
     '--ok': tokens.ok,
     '--warn': tokens.warn,

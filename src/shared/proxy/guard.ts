@@ -37,21 +37,40 @@ export function decideGuard(input: GuardInput): GuardDecision {
   return { action: 'allow' }
 }
 
-const DNS_STOPS_LAUNCH = new Set(['leak', 'warning', 'unreachable'])
-
-export function launchGate(input: GuardInput & { dnsVerdict?: string | null; dnsDetail?: string; checkThrew?: boolean }): GuardDecision {
-  const dnsStops = Boolean(input.dnsVerdict && DNS_STOPS_LAUNCH.has(input.dnsVerdict))
-  const thrown = input.checkThrew === true
-  if (!dnsStops && !thrown) return decideGuard(input)
-  const detail =
-    input.dnsDetail ||
-    input.checkDetail ||
-    (thrown ? 'The proxy check did not finish, so this is not a pass.' : 'The DNS check did not pass.')
-  return decideGuard({
-    ...input,
-    checkOk: false,
-    checkDetail: detail
-  })
+export function launchGate(
+  input: GuardInput & {
+    dnsVerdict?: string | null
+    dnsDetail?: string
+    checkThrew?: boolean
+    locksOk?: boolean
+    locksDetail?: string
+    directLookupFailed?: boolean
+  }
+): GuardDecision {
+  if (input.locksOk === false) {
+    return {
+      action: 'block',
+      message: input.locksDetail || 'The launch locks did not pass, so the window stays closed.'
+    }
+  }
+  const required = proxyRequired(input.globalRequired, input.profileOverride)
+  if (required && input.directLookupFailed && !(input.locksOk === true && input.launchAnyway)) {
+    return {
+      action: 'block',
+      message: 'The direct IP could not be read. Launch stays closed until that check succeeds, or you confirm launch anyway after the locks pass.'
+    }
+  }
+  if (input.dnsVerdict === 'leak') {
+    return { action: 'block', message: input.dnsDetail || 'DNS is leaving this computer. Launch stays closed.' }
+  }
+  if (input.checkThrew === true) {
+    return decideGuard({
+      ...input,
+      checkOk: false,
+      checkDetail: input.checkDetail || 'The proxy check did not finish, so this is not a pass.'
+    })
+  }
+  return decideGuard(input)
 }
 
 function finish(mode: GuardMode, launchAnyway: boolean, message: string): GuardDecision {

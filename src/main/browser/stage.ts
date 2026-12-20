@@ -2,7 +2,7 @@ import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { renderCheckConfigScript, renderCheckPage, type PageConfig } from '../../shared/fingerprint/check-page'
 
-const FILES = ['manifest.json', 'engine.js', 'inject.js', 'check.js']
+const FILES = ['manifest.json', 'engine.js', 'check.js']
 
 export function stageExtension(sourceDir: string, destDir: string, config: PageConfig): string {
   mkdirSync(destDir, { recursive: true })

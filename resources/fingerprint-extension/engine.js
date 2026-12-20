@@ -51,16 +51,6 @@
     return names[first] || first
   }
 
-  function providerConfirmed(reading, expected) {
-    var left = String(reading.resolverAsn || '').toLowerCase()
-    var isp = String(expected.exitIsp || '').toLowerCase()
-    var asn = String(expected.exitAsn || '').toLowerCase()
-    if (!left || (!isp && !asn)) return false
-    if (isp && left.indexOf(isp) !== -1) return true
-    if (asn && left.indexOf(asn) !== -1) return true
-    return false
-  }
-
   function userAgentOk(actual, expected) {
     if (!actual || !expected.userAgent) return false
     var majorMatch = String(expected.userAgent).match(/Chrome\/(\d+)/)
@@ -72,31 +62,96 @@
     return true
   }
 
-  function judgeDnsLeak(reading, expected) {
-    if (!reading || reading.error || !reading.resolverIp) {
-      return {
-        verdict: 'unreachable',
-        detail: (reading && reading.error) || 'The DNS leak endpoint did not return a resolver. This is not a pass.'
-      }
+  var PUBLIC_ASNS = ['as15169', 'as13335', 'as19281', 'as36692', 'as34939']
+  var PUBLIC_NAMES = ['google', 'cloudflare', 'quad9', 'opendns', 'cisco', 'nextdns']
+  var PUBLIC_RANGES = [
+    ['8.8.8.0', 24], ['8.8.4.0', 24], ['172.253.0.0', 16], ['172.217.0.0', 16], ['216.239.32.0', 19],
+    ['1.1.1.0', 24], ['1.0.0.0', 24], ['9.9.9.0', 24], ['149.112.112.0', 24],
+    ['208.67.222.0', 24], ['208.67.220.0', 24], ['45.90.28.0', 24], ['45.90.30.0', 24]
+  ]
+
+  function ipv4(ip) {
+    var parts = String(ip || '').split('.')
+    if (parts.length !== 4) return null
+    var value = 0
+    for (var i = 0; i < 4; i++) {
+      if (!/^\d{1,3}$/.test(parts[i])) return null
+      var octet = Number(parts[i])
+      if (octet > 255) return null
+      value = ((value << 8) + octet) >>> 0
     }
-    if (expected.directIp && reading.resolverIp === expected.directIp) {
-      return { verdict: 'leak', detail: 'Resolver ' + reading.resolverIp + ' is this computer’s direct IP.' }
+    return value
+  }
+
+  function inRange(ip, base, bits) {
+    var address = ipv4(ip)
+    var network = ipv4(base)
+    if (address === null || network === null) return false
+    var mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0
+    return (address & mask) === (network & mask)
+  }
+
+  function isPublicResolver(ip, asn) {
+    var text = String(asn || '').toLowerCase()
+    for (var i = 0; i < PUBLIC_ASNS.length; i++) if (text.indexOf(PUBLIC_ASNS[i]) !== -1) return true
+    for (var n = 0; n < PUBLIC_NAMES.length; n++) if (text.indexOf(PUBLIC_NAMES[n]) !== -1) return true
+    for (var r = 0; r < PUBLIC_RANGES.length; r++) if (inRange(ip, PUBLIC_RANGES[r][0], PUBLIC_RANGES[r][1])) return true
+    return false
+  }
+
+  function sameNetwork(left, right) {
+    var a = String(left || '').toLowerCase().trim()
+    var b = String(right || '').toLowerCase().trim()
+    if (!a || !b) return false
+    var aAs = a.toUpperCase().match(/\bAS\d+\b/g) || []
+    var bAs = b.toUpperCase().match(/\bAS\d+\b/g) || []
+    if (aAs.length && bAs.length) {
+      for (var i = 0; i < aAs.length; i++) if (bAs.indexOf(aAs[i]) !== -1) return true
+      return false
     }
-    if (expected.exitIp && reading.resolverIp === expected.exitIp) {
-      return { verdict: 'pass', detail: 'Resolver ' + reading.resolverIp + ' matches the proxy exit.' }
-    }
-    var resolverCountry = normalizeCountry(reading.resolverCountry)
+    if (a.length >= 4 && b.indexOf(a) !== -1) return true
+    if (b.length >= 4 && a.indexOf(b) !== -1) return true
+    return false
+  }
+
+  function classifyResolver(row, expected) {
+    if (expected.directIp && row.ip === expected.directIp) return 'leak'
+    if (expected.directResolverIp && row.ip === expected.directResolverIp) return 'leak'
+    var pub = isPublicResolver(row.ip, row.asn)
+    if (expected.directResolverAsn && sameNetwork(row.asn, expected.directResolverAsn) && !sameNetwork(row.asn, expected.exitAsn) && !sameNetwork(row.asn, expected.exitIsp) && !pub) return 'leak'
+    if ((expected.exitIp && row.ip === expected.exitIp) || sameNetwork(row.asn, expected.exitAsn) || sameNetwork(row.asn, expected.exitIsp)) return 'pass'
+    if (pub) return 'info'
+    var resolverCountry = normalizeCountry(row.country)
     var exitCountry = normalizeCountry(expected.exitCountry)
-    if (resolverCountry && exitCountry && resolverCountry === exitCountry) {
-      if (!providerConfirmed(reading, expected)) {
-        return { verdict: 'warning', detail: 'Resolver ' + reading.resolverIp + ' is in the proxy country, but the provider is not confirmed. This is not a pass.' }
+    if (resolverCountry && exitCountry && resolverCountry === exitCountry) return 'info'
+    return 'warn'
+  }
+
+  function judgeDnsLeak(reading, expected) {
+    if (expected.exitIp && expected.directIp && expected.exitIp === expected.directIp) {
+      return { verdict: 'leak', detail: 'Exit ' + expected.exitIp + ' is this computer’s direct IP.' }
+    }
+    var rows = reading && reading.resolvers && reading.resolvers.length ? reading.resolvers : []
+    if (!rows.length && reading && reading.resolverIp) rows = [{ ip: reading.resolverIp, country: reading.resolverCountry, asn: reading.resolverAsn }]
+    if (!reading || reading.error || !rows.length) {
+      return { verdict: 'unreachable', detail: (reading && reading.error) || 'The DNS leak endpoint did not return a resolver. This is not a pass.' }
+    }
+    var worst = 'pass'
+    var focus = rows[0]
+    for (var i = 0; i < rows.length; i++) {
+      var verdict = classifyResolver(rows[i], expected)
+      if (verdict === 'leak' || (verdict === 'warn' && worst !== 'leak') || (verdict === 'info' && worst === 'pass')) {
+        worst = verdict
+        focus = rows[i]
+      } else if (verdict === 'pass' && worst === 'info') {
+        worst = 'pass'
+        focus = rows[i]
       }
-      return { verdict: 'pass', detail: 'Resolver ' + reading.resolverIp + ' (' + reading.resolverCountry + ') matches the proxy country and provider.' }
     }
-    if (resolverCountry && exitCountry) {
-      return { verdict: 'warning', detail: 'Resolver ' + reading.resolverIp + ' is in ' + reading.resolverCountry + ', while the proxy exit is ' + expected.exitCountry + '.' }
-    }
-    return { verdict: 'warning', detail: 'Resolver ' + reading.resolverIp + (reading.resolverAsn ? ' (' + reading.resolverAsn + ')' : '') + '.' }
+    if (worst === 'leak') return { verdict: 'leak', detail: 'Resolver ' + focus.ip + ' matches this computer. DNS is not staying inside the proxy.' }
+    if (worst === 'pass') return { verdict: 'pass', detail: 'Resolver ' + focus.ip + ' matches the proxy exit.' }
+    if (worst === 'info') return { verdict: 'info', detail: 'Resolver ' + focus.ip + (isPublicResolver(focus.ip, focus.asn) ? ' is a public DNS service.' : ' is in the proxy country and is not this computer’s resolver.') }
+    return { verdict: 'warn', detail: 'Resolver ' + focus.ip + ' is in ' + (focus.country || 'another country') + ', while the proxy exit is ' + (expected.exitCountry || 'unknown') + '.' }
   }
 
   function evaluateAudit(readings, expected) {
@@ -128,13 +183,13 @@
       title: 'WebGL',
       status: expected.spoofGpu === false ? 'info' : readings.webglRenderer ? 'pass' : 'fail',
       required: expected.spoofGpu !== false,
-      detail: readings.webglRenderer || 'No WebGL renderer was reported. The engine derives it from the seed.'
+      detail: readings.webglRenderer ? 'Engine reported: ' + readings.webglRenderer : 'No WebGL renderer was reported. The engine derives it from the seed.'
     })
     var dns = judgeDnsLeak(readings.dns || null, expected)
     add({
       id: 'dns',
       title: 'DNS resolver',
-      status: dns.verdict === 'leak' ? 'fail' : dns.verdict === 'pass' ? 'pass' : dns.verdict === 'warning' ? 'warning' : 'unreachable',
+      status: dns.verdict === 'leak' ? 'fail' : dns.verdict === 'pass' ? 'pass' : dns.verdict === 'warn' ? 'warning' : dns.verdict === 'info' ? 'info' : 'unreachable',
       required: Boolean(expected.proxy),
       detail: dns.detail
     })
@@ -150,7 +205,8 @@
     var summary = doc.getElementById('summary')
     var list = doc.getElementById('checks')
     if (!summary || !list) return
-    var title = result.verdict === 'pass' ? 'Pass' : result.verdict === 'fail' ? 'Fail' : result.verdict === 'warning' ? 'Warning' : 'Incomplete'
+    var failed = result.checks.filter(function (check) { return check.status === 'fail' }).map(function (check) { return check.title })
+    var title = result.verdict === 'pass' ? 'Pass' : result.verdict === 'fail' ? 'Fail: ' + failed.join(', ') : result.verdict === 'warning' ? 'Warning' : 'Incomplete'
     summary.className = 'summary ' + result.verdict
     summary.textContent = title
     list.textContent = ''

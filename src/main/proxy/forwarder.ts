@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import http from 'node:http'
 import { Server } from 'proxy-chain'
 import { fetch, ProxyAgent } from 'undici'
@@ -5,23 +6,39 @@ import { upstreamProxyUrl } from '../../shared/proxy/parse'
 import type { GeoFetch } from '../../shared/proxy/check'
 import type { ParsedProxy } from '../../shared/types'
 
-export async function startForwarder(upstream: string): Promise<{ port: number; close: () => Promise<void> }> {
+export interface Forwarder {
+  port: number
+  token: string
+  close: () => Promise<void>
+}
+
+export async function startForwarder(upstream: string): Promise<Forwarder> {
+  const token = randomBytes(18).toString('base64url')
   const server = new Server({
     host: '127.0.0.1',
     port: 0,
-    prepareRequestFunction: () => ({ upstreamProxyUrl: upstream })
+    prepareRequestFunction: ({ username, password }) => {
+      if (username !== 'silohaus' || password !== token) return { requestAuthentication: true }
+      return { upstreamProxyUrl: upstream }
+    }
   })
   await server.listen()
   return {
     port: server.port,
+    token,
     close: () => server.close(true)
   }
 }
 
-export async function fetchViaForwarder(port: number, url: string, timeoutMs: number): Promise<GeoFetch> {
+export function forwarderProxyUrl(port: number, token: string): string {
+  return `http://silohaus:${encodeURIComponent(token)}@127.0.0.1:${port}`
+}
+
+export async function fetchViaForwarder(port: number, url: string, timeoutMs: number, token?: string): Promise<GeoFetch> {
   const started = Date.now()
+  const proxyUrl = token ? forwarderProxyUrl(port, token) : `http://127.0.0.1:${port}`
   const response = await fetch(url, {
-    dispatcher: new ProxyAgent(`http://127.0.0.1:${port}`),
+    dispatcher: new ProxyAgent(proxyUrl),
     signal: AbortSignal.timeout(timeoutMs),
     headers: { accept: 'application/json' }
   })
@@ -32,7 +49,7 @@ export async function fetchViaForwarder(port: number, url: string, timeoutMs: nu
 export async function fetchThroughProxy(proxy: ParsedProxy, url: string, timeoutMs: number): Promise<GeoFetch> {
   const forwarder = await startForwarder(upstreamProxyUrl(proxy))
   try {
-    return await fetchViaForwarder(forwarder.port, url, timeoutMs)
+    return await fetchViaForwarder(forwarder.port, url, timeoutMs, forwarder.token)
   } catch (error) {
     const probed = await probeUpstream(proxy, Math.min(timeoutMs, 3000))
     if (probed) throw probed

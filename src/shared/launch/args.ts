@@ -20,7 +20,12 @@ const BLOCKED = new Set([
   'dns-over-https-mode',
   'disable-features',
   'enable-features',
-  'disable-spoofing'
+  'disable-spoofing',
+  'remote-debugging-address',
+  'remote-debugging-pipe',
+  'remote-allow-origins',
+  'proxy-resolver-factory',
+  'enable-quic'
 ])
 
 export function sanitizeSwitches(text: string): { flags: string[]; rejected: string[] } {
@@ -46,6 +51,7 @@ export function buildLaunchArgs(input: {
   userDataDir: string
   fingerprint: Fingerprint
   proxyPort: number | null
+  proxyToken?: string | null
   debugPort: number
   extensionDir: string
   extraSwitches: string
@@ -82,7 +88,8 @@ export function buildLaunchArgs(input: {
   ]
   if (input.extensionDir) args.push(`--load-extension=${input.extensionDir}`)
   if (proxied) {
-    args.push(`--proxy-server=http://127.0.0.1:${input.proxyPort}`)
+    const auth = input.proxyToken ? `silohaus:${encodeURIComponent(input.proxyToken)}@` : ''
+    args.push(`--proxy-server=http://${auth}127.0.0.1:${input.proxyPort}`)
     args.push(`--host-resolver-rules=${HOST_RESOLVER_RULES}`)
     args.push('--proxy-bypass-list=<-loopback>')
   }

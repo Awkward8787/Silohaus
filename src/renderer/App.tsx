@@ -56,6 +56,45 @@ export function App() {
   }, [reload, showError])
 
   useTheme(theme)
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+  useEffect(() => {
+    setError(null)
+  }, [route])
+  useEffect(() => {
+    if (!window.silohaus) return
+    return backend().onCommand((command) => {
+      if (command === 'settings') setRoute('settings')
+      else if (command === 'check-proxies') setRoute('proxies')
+      else if (command === 'new-profile') window.dispatchEvent(new Event('silohaus-new-profile'))
+      else if (command.startsWith('theme:')) {
+        const next = command.slice('theme:'.length) as ThemePreference
+        void backend().updateSettings({ theme: next }).then(() => setTheme(next))
+      }
+    })
+  }, [])
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const meta = event.metaKey || event.ctrlKey
+      if (!meta) return
+      if (event.key.toLowerCase() === 'n') {
+        event.preventDefault()
+        setRoute('profiles')
+        window.dispatchEvent(new Event('silohaus-new-profile'))
+      } else if (event.key.toLowerCase() === 'f') {
+        const search = document.querySelector<HTMLInputElement>('input.search')
+        if (search) {
+          event.preventDefault()
+          search.focus()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   if (!window.silohaus) {
     return (
@@ -80,24 +119,24 @@ export function App() {
           {ROUTES.map(([id, label]) => (
             <button key={id} type="button" aria-current={route === id ? 'page' : undefined} onClick={() => setRoute(id)}>
               {label}
-              {id === 'trash' && snap ? <span className="sub">{snap.counts.trash}</span> : null}
+              {id === 'trash' && snap ? <span className="sub" aria-label={`${snap.counts.trash} in trash`}>{snap.counts.trash}</span> : null}
             </button>
           ))}
         </nav>
         <div className="side-foot">{snap ? `Version ${snap.version}` : 'Loading'}</div>
       </aside>
       <section className="main">
-        {notice ? <div className="banner ok" role="status">{notice}</div> : null}
-        {error ? <div className="banner bad" role="alert">{error}</div> : null}
+        {notice ? <div className="toast" role="status"><span>{notice}</span><button className="btn-quiet" type="button" onClick={() => setNotice(null)}>Dismiss</button></div> : null}
+        {error ? <div className="banner bad" role="alert"><span>{error}</span><button className="btn-quiet" type="button" onClick={() => setError(null)}>Dismiss</button></div> : null}
         {snap?.apiError ? <div className="banner bad">Local API: {snap.apiError}</div> : null}
         {!snap ? <p className="empty">Loading the local library…</p> : null}
         {snap && route === 'profiles' ? <ProfilesView snap={snap} onError={showError} onNotice={showNotice} /> : null}
         {snap && route === 'proxies' ? <ProxiesView snap={snap} onError={showError} onNotice={showNotice} /> : null}
-        {snap && route === 'templates' ? <TemplatesView snap={snap} onError={showError} /> : null}
-        {snap && route === 'extensions' ? <ExtensionsView snap={snap} onError={showError} /> : null}
-        {snap && route === 'trash' ? <TrashView snap={snap} onError={showError} /> : null}
+        {snap && route === 'templates' ? <TemplatesView snap={snap} onError={showError} onNotice={showNotice} /> : null}
+        {snap && route === 'extensions' ? <ExtensionsView snap={snap} onError={showError} onNotice={showNotice} /> : null}
+        {snap && route === 'trash' ? <TrashView snap={snap} onError={showError} onNotice={showNotice} /> : null}
         {snap && route === 'check' ? <CheckView snap={snap} onError={showError} /> : null}
-        {snap && route === 'settings' ? <SettingsView snap={snap} onError={showError} /> : null}
+        {snap && route === 'settings' ? <SettingsView snap={snap} onError={showError} onNotice={showNotice} /> : null}
       </section>
     </div>
   )
@@ -121,9 +160,17 @@ function useTheme(preference: ThemePreference) {
 
 export function SiloMark() {
   return (
-    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-      <rect x="6" y="10" width="16" height="12" rx="2" fill="currentColor" />
-      <path d="M8 10 L14 4 L20 10" fill="none" stroke="currentColor" strokeWidth="2" />
+    <svg width="32" height="32" viewBox="0 0 1024 1024" aria-hidden="true">
+      <defs>
+        <radialGradient id="silohaus-bg" cx="50%" cy="36%" r="78%"><stop offset="0" stopColor="#121722" /><stop offset="1" stopColor="#0A0C10" /></radialGradient>
+        <linearGradient id="silohaus-lit" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stopColor="#F4F7FB" /><stop offset="0.5" stopColor="#E8EDF5" /><stop offset="1" stopColor="#C3CDDD" /></linearGradient>
+        <linearGradient id="silohaus-shade" x1="1" y1="1" x2="0.75" y2="0"><stop offset="0" stopColor="#D5DDEA" /><stop offset="1" stopColor="#9FADC4" /></linearGradient>
+        <linearGradient id="silohaus-cob" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6EA0FF" /><stop offset="1" stopColor="#3B76F0" /></linearGradient>
+      </defs>
+      <rect width="1024" height="1024" fill="url(#silohaus-bg)" />
+      <path d="M 272.00 346.00 A 170.00 170.00 0 0 1 442.00 176.00 L 708.00 176.00 A 44.00 44.00 0 0 1 752.00 220.00 L 752.00 302.00 A 10.00 10.00 0 0 1 742.00 312.00 L 424.00 312.00 A 16.00 16.00 0 0 0 408.00 328.00 L 408.00 428.00 A 16.00 16.00 0 0 0 424.00 444.00 L 493.00 444.00 A 10.00 10.00 0 0 1 503.00 454.00 L 503.00 570.00 A 10.00 10.00 0 0 1 493.00 580.00 L 316.00 580.00 A 44.00 44.00 0 0 1 272.00 536.00 Z" fill="url(#silohaus-lit)" />
+      <g transform="rotate(180 512.0 512.0)"><path d="M 272.00 346.00 A 170.00 170.00 0 0 1 442.00 176.00 L 708.00 176.00 A 44.00 44.00 0 0 1 752.00 220.00 L 752.00 302.00 A 10.00 10.00 0 0 1 742.00 312.00 L 424.00 312.00 A 16.00 16.00 0 0 0 408.00 328.00 L 408.00 428.00 A 16.00 16.00 0 0 0 424.00 444.00 L 493.00 444.00 A 10.00 10.00 0 0 1 503.00 454.00 L 503.00 570.00 A 10.00 10.00 0 0 1 493.00 580.00 L 316.00 580.00 A 44.00 44.00 0 0 1 272.00 536.00 Z" fill="url(#silohaus-shade)" /></g>
+      <rect x="497.00" y="444.00" width="30.00" height="136.00" rx="6.60" fill="url(#silohaus-cob)" />
     </svg>
   )
 }
@@ -131,37 +178,30 @@ export function SiloMark() {
 export function MarkGlyph({ id }: { id: string }) {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-      {id === 'arch' ? <path d="M3 14 V8 A6 6 0 0 1 15 8 V14" fill="none" stroke="#1c1915" strokeWidth="1.6" /> : null}
-      {id === 'ring' ? <circle cx="9" cy="9" r="5" fill="none" stroke="#1c1915" strokeWidth="1.6" /> : null}
-      {id === 'split' ? <path d="M4 5 H14 M4 9 H14 M4 13 H14" stroke="#1c1915" strokeWidth="1.6" /> : null}
+      {id === 'arch' ? <path d="M3 14 V8 A6 6 0 0 1 15 8 V14" fill="none" stroke="currentColor" strokeWidth="1.6" /> : null}
+      {id === 'ring' ? <circle cx="9" cy="9" r="5" fill="none" stroke="currentColor" strokeWidth="1.6" /> : null}
+      {id === 'split' ? <path d="M4 5 H14 M4 9 H14 M4 13 H14" stroke="currentColor" strokeWidth="1.6" /> : null}
       {id === 'silo' || (id !== 'arch' && id !== 'ring' && id !== 'split') ? (
         <>
-          <path d="M4 15 V8 H14 V15" fill="none" stroke="#1c1915" strokeWidth="1.6" />
-          <path d="M3 8 L9 3 L15 8" fill="none" stroke="#1c1915" strokeWidth="1.6" />
+          <path d="M4 15 V8 H14 V15" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M3 8 L9 3 L15 8" fill="none" stroke="currentColor" strokeWidth="1.6" />
         </>
       ) : null}
     </svg>
   )
 }
 
+export function swatchClass(id: string): string {
+  const known = ['clay', 'moss', 'sand', 'tide', 'plum', 'ink']
+  return `swatch-${known.includes(id) ? id : 'moss'}`
+}
+
 export function ProfileMark({ id, color }: { id: string; color: string }) {
   return (
-    <span className="tile" style={{ background: swatch(color) }} aria-hidden="true">
+    <span className={`tile ${swatchClass(color)}`} aria-hidden="true">
       <MarkGlyph id={id} />
     </span>
   )
-}
-
-export function swatch(id: string): string {
-  const colors: Record<string, string> = {
-    clay: '#e7d3c4',
-    moss: '#d5e2d6',
-    sand: '#efe3c4',
-    tide: '#d5e0ea',
-    plum: '#e4d7ea',
-    ink: '#d9d6d2'
-  }
-  return colors[id] ?? colors.moss
 }
 
 export function formatWhen(value: number | null): string {

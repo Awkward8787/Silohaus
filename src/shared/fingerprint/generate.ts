@@ -90,25 +90,36 @@ export function userAgentFor(os: OsKind, chromeVersion: string): string {
   return `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`
 }
 
+export function hostFingerprintOs(platform = typeof process !== 'undefined' ? process.platform : ''): OsKind {
+  if (platform === 'darwin') return 'macos-arm'
+  if (!platform && typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)) return 'macos-arm'
+  return 'windows'
+}
+
+export function canonicalOs(os: OsKind): OsKind {
+  return os === 'macos-intel' ? 'macos-arm' : os
+}
+
 export function generateFingerprint(input: {
   os: OsKind
   osVersion?: string
   seed?: string
   chromeVersion?: string
 }): Fingerprint {
+  const os = canonicalOs(input.os)
   const seed = input.seed ?? cryptoRandom()
-  const rng = mulberry32(hashSeed(`${input.os}:${seed}`))
-  const versions = OS_VERSIONS[input.os]
+  const rng = mulberry32(hashSeed(`${os}:${seed}`))
+  const versions = OS_VERSIONS[os]
   const version = versions.find((item) => item.id === input.osVersion) ?? versions[versions.length - 1]
   const chromeVersion = input.chromeVersion ?? CHROME_FULL_VERSION
-  const screen = pick(rng, SCREENS[input.os])
-  const webgl = pick(rng, WEBGL[input.os])
-  const cores = pick(rng, CORES[input.os])
-  const ramGb = pick(rng, RAM_GB[input.os])
-  const mac = input.os !== 'windows'
+  const screen = pick(rng, SCREENS[os])
+  const webgl = pick(rng, WEBGL[os])
+  const cores = pick(rng, CORES[os])
+  const ramGb = pick(rng, RAM_GB[os])
+  const mac = os !== 'windows'
   const brands = chromeBrands(chromeVersion)
   return {
-    os: input.os,
+    os,
     osVersion: version.id,
     seed,
     fingerprintSeed: fingerprintSeedFrom(seed),
@@ -120,13 +131,13 @@ export function generateFingerprint(input: {
     spoofFonts: true,
     spoofClientRects: true,
     blockUnproxiedUdp: true,
-    userAgent: userAgentFor(input.os, chromeVersion),
+    userAgent: userAgentFor(os, chromeVersion),
     chromeVersion,
     clientHints: {
       ...brands,
       platform: mac ? 'macOS' : 'Windows',
       platformVersion: version.platformVersion,
-      architecture: input.os === 'macos-arm' ? 'arm' : 'x86',
+      architecture: mac ? 'arm' : 'x86',
       bitness: '64',
       model: '',
       mobile: false,
@@ -150,7 +161,7 @@ export function generateFingerprint(input: {
     audioNoise: false,
     clientRectsNoise: false,
     webrtc: 'disable-udp',
-    fonts: [...FONTS[input.os]],
+    fonts: [...FONTS[os]],
     videoIn: rng() > 0.2 ? 1 : 0,
     audioIn: 1,
     audioOut: 1,
@@ -192,7 +203,10 @@ const COUNTRY_LOCALE: Record<string, string> = {
 
 export function localeForCountry(country: string | null | undefined): string | null {
   if (!country) return null
-  return COUNTRY_LOCALE[country.toUpperCase()] ?? null
+  const code = country.trim().toUpperCase()
+  if (!code) return null
+  if (COUNTRY_LOCALE[code]) return COUNTRY_LOCALE[code]
+  return /^[A-Z]{2}$/.test(code) ? `en-${code}` : null
 }
 
 export interface LaunchContext {
@@ -219,7 +233,16 @@ export function resolveLaunchFingerprint(fp: Fingerprint, ctx: LaunchContext): R
     ...fp,
     chromeVersion: ctx.chromeVersion,
     userAgent: alignUserAgent(fp.userAgent, ctx.chromeVersion),
-    clientHints: { ...fp.clientHints, ...chromeBrands(ctx.chromeVersion) }
+    clientHints: {
+      ...fp.clientHints,
+      ...chromeBrands(ctx.chromeVersion),
+      architecture: fp.os === 'windows' ? fp.clientHints.architecture || 'x86' : 'arm'
+    }
+  }
+  const expectedFonts = new Set(FONTS[canonicalOs(next.os)])
+  const overlap = next.fonts.filter((font) => expectedFonts.has(font)).length
+  if (next.fonts.length > 0 && overlap / next.fonts.length < 0.5) {
+    warnings.push('The font list does not match this profile’s operating system. Sites can see a cross-OS font mismatch.')
   }
   if (next.timezoneMode === 'manual') {
     if (!next.timezone) {

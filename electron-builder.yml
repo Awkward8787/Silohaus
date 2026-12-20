@@ -1,6 +1,8 @@
 appId: app.silohaus.desktop
 productName: Silohaus
 copyright: Copyright © 2026 Silohaus contributors
+publish: null
+icon: build/icon.png
 directories:
   output: release
 files:
@@ -17,10 +19,12 @@ npmRebuild: false
 mac:
   category: public.app-category.utilities
   identity: null
+  icon: build/icon.icns
   target:
     - target: dmg
     - target: zip
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:
