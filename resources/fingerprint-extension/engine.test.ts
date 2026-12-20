@@ -110,8 +110,9 @@ describe('check page audit', () => {
       },
       config.expected
     )
-    expect(result.checks.find((check) => check.id === 'dns')?.status).toBe('warning')
-    expect(result.verdict).toBe('warning')
+    expect(result.checks.find((check) => check.id === 'dns')?.status).toBe('info')
+    expect(result.checks.find((check) => check.id === 'webgl')?.detail).toMatch(/Engine reported:/)
+    expect(result.verdict).toBe('pass')
     expect(engine.judgeDnsLeak(null, config.expected).verdict).toBe('unreachable')
     expect(checkSource).toContain('https://bash.ws/dnsleak/test/')
     expect(checkSource).toContain('https://edns.ip-api.com/json')

@@ -85,17 +85,16 @@
       var bash = await withTimeout(fetch('https://bash.ws/dnsleak/test/' + id + '?json', { cache: 'no-store' }), 8000)
       if (!bash.ok) return { error: errors.concat(['bash.ws returned HTTP ' + bash.status]).join(' ') }
       var rows = await bash.json()
-      var found = null
+      var resolvers = []
       if (rows && rows.length) {
         for (var index = 0; index < rows.length; index++) {
           if (rows[index] && rows[index].type === 'dns' && rows[index].ip) {
-            found = rows[index]
-            break
+            resolvers.push({ ip: rows[index].ip, country: rows[index].country_name || rows[index].country || '', asn: rows[index].asn || '' })
           }
         }
       }
-      if (!found) return { error: errors.concat(['bash.ws returned no DNS resolver']).join(' ') }
-      return { resolverIp: found.ip, resolverCountry: found.country_name || found.country || '', resolverAsn: found.asn || '' }
+      if (!resolvers.length) return { error: errors.concat(['bash.ws returned no DNS resolver']).join(' ') }
+      return { resolverIp: resolvers[0].ip, resolverCountry: resolvers[0].country, resolverAsn: resolvers[0].asn, resolvers: resolvers }
     } catch (error) {
       errors.push(error && error.message ? error.message : 'bash.ws could not be reached')
       return { error: errors.join(' ') }
@@ -151,7 +150,7 @@
     var summary = document.getElementById('summary')
     if (summary) {
       summary.className = 'summary fail'
-      summary.textContent = 'Fail'
+      summary.textContent = 'Fail: the check did not finish'
     }
   })
 })()

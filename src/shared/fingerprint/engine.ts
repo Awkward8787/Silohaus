@@ -7,21 +7,31 @@ export const HOST_RESOLVER_RULES = 'MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'
 export type EngineBrand = 'Chrome' | 'Edge' | 'Opera' | 'Vivaldi'
 export type EnginePlatform = 'windows' | 'macos' | 'linux'
 
+/** fingerprint-chromium 148 reports deviceMemory 8 only when the seed is divisible by 3. */
+export function alignDeviceMemorySeed(value: number): number {
+  let seed = value >>> 0
+  if (seed === 0) seed = 3
+  const remainder = seed % 3
+  if (remainder === 0) return seed
+  const bumped = seed + (3 - remainder)
+  if (bumped <= 0xffff_ffff) return bumped
+  const trimmed = seed - remainder
+  return trimmed === 0 ? 3 : trimmed
+}
+
 export function fingerprintSeedFrom(text: string): number {
   let hash = 2166136261
   for (let index = 0; index < text.length; index += 1) {
     hash ^= text.charCodeAt(index)
     hash = Math.imul(hash, 16777619)
   }
-  const value = hash >>> 0
-  return value === 0 ? 1 : value
+  return alignDeviceMemorySeed(hash >>> 0)
 }
 
 export function newFingerprintSeed(): number {
   const bytes = new Uint32Array(1)
   globalThis.crypto.getRandomValues(bytes)
-  const value = bytes[0] ?? 1
-  return value === 0 ? 1 : value
+  return alignDeviceMemorySeed(bytes[0] ?? 1)
 }
 
 export function enginePlatform(os: OsKind): EnginePlatform {
@@ -32,7 +42,7 @@ export function enginePlatform(os: OsKind): EnginePlatform {
 
 export function engineSeed(fp: Pick<Fingerprint, 'fingerprintSeed' | 'seed'>): number {
   if (typeof fp.fingerprintSeed === 'number' && fp.fingerprintSeed > 0 && fp.fingerprintSeed <= 0xffff_ffff) {
-    return fp.fingerprintSeed >>> 0
+    return alignDeviceMemorySeed(fp.fingerprintSeed)
   }
   return fingerprintSeedFrom(fp.seed || 'silohaus')
 }

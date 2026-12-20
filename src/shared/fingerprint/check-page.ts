@@ -27,6 +27,8 @@ export interface PageConfig {
     exitAsn: string | null
     exitIsp: string | null
     directIp: string | null
+    directResolverIp: string | null
+    directResolverAsn: string | null
     blockUnproxiedUdp: boolean
     timezone: string | null
     userAgent: string
@@ -51,6 +53,8 @@ export function pageConfig(
     exitAsn?: string | null
     exitIsp?: string | null
     directIp?: string | null
+    directResolverIp?: string | null
+    directResolverAsn?: string | null
     engineLabel?: string | null
   }
 ): PageConfig {
@@ -87,6 +91,8 @@ export function pageConfig(
       exitAsn: expected.exitAsn ?? null,
       exitIsp: expected.exitIsp ?? null,
       directIp: expected.directIp ?? null,
+      directResolverIp: expected.directResolverIp ?? null,
+      directResolverAsn: expected.directResolverAsn ?? null,
       blockUnproxiedUdp: blocksUnproxiedUdp(fp, expected.proxy),
       timezone: fp.timezone || null,
       userAgent: fp.userAgent,

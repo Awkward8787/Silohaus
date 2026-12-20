@@ -15,11 +15,13 @@
     "test": "VITE_CONFIG_NATIVE_IGNORE_WARNING=true NODE_OPTIONS=--disable-warning=ExperimentalWarning node ./node_modules/vitest/vitest.mjs run",
     "test:watch": "node --disable-warning=ExperimentalWarning ./node_modules/vitest/vitest.mjs",
     "chromium:download": "node scripts/download-chromium.mjs",
-    "dist:mac": "electron-vite build && electron-builder --mac dmg zip",
-    "dist:win": "electron-vite build && electron-builder --win nsis"
+    "dist:mac": "electron-vite build && electron-builder --mac dmg zip --publish never",
+    "dist:win": "electron-vite build && electron-builder --win nsis --publish never",
+    "icons": "node scripts/build-icons.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "5.3.1",
+    "electron-updater": "^6.8.3",
     "proxy-chain": "3.0.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -35,6 +37,7 @@
     "electron-vite": "6.0.0",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
+    "sharp": "^0.34.5",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0",
     "vite": "8.4.4",

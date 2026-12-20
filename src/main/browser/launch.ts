@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { buildLaunchArgs } from '../../shared/launch/args'
@@ -29,10 +29,51 @@ export function pidAlive(pid: number): boolean {
 
 export interface LockInfo { pid: number; port: number }
 
+export function claimLock(file: string, info: LockInfo): void {
+  mkdirSync(dirname(file), { recursive: true })
+  const existing = readLock(file)
+  if (existing && (existing.pid === 0 || pidAlive(existing.pid))) {
+    throw Object.assign(new Error('This profile is already running'), { code: 'ALREADY_RUNNING', port: existing.port })
+  }
+  if (existing) {
+    try {
+      unlinkSync(file)
+    } catch {
+      /* The stale lock is already gone. */
+    }
+  }
+  const fd = openSync(file, 'wx')
+  try {
+    writeFileSync(fd, JSON.stringify(info))
+  } finally {
+    closeSync(fd)
+  }
+}
+
+export function sweepStaleLocks(dir: string): string[] {
+  let names: string[] = []
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return []
+  }
+  const removed: string[] = []
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    const file = join(dir, name)
+    const lock = readLock(file)
+    if (!lock || !pidAlive(lock.pid)) {
+      rmSync(file, { force: true })
+      removed.push(file)
+    }
+  }
+  return removed
+}
+
 export function readLock(file: string): LockInfo | null {
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<LockInfo>
-    if (!parsed.pid || !parsed.port) return null
+    if (typeof parsed.pid !== 'number' || !parsed.port) return null
     return { pid: parsed.pid, port: parsed.port }
   } catch {
     return null
@@ -66,6 +107,7 @@ export interface LaunchHandle {
   debugPort: number
   wsEndpoint: string
   stop: (force?: boolean) => Promise<void>
+  onExit: (listener: () => void) => void
 }
 
 export async function launchChromium(input: {
@@ -74,23 +116,21 @@ export async function launchChromium(input: {
   lockFile: string
   fingerprint: Fingerprint
   proxyPort: number | null
+  proxyToken?: string | null
   extensionDir: string
   extraSwitches: string
   headless: boolean
   sandbox: boolean
   startUrl: string
 }): Promise<LaunchHandle> {
-  const existing = readLock(input.lockFile)
-  if (existing && pidAlive(existing.pid)) {
-    throw Object.assign(new Error('This profile is already running'), { code: 'ALREADY_RUNNING', port: existing.port })
-  }
   mkdirSync(input.userDataDir, { recursive: true })
-  mkdirSync(dirname(input.lockFile), { recursive: true })
   const debugPort = await freePort()
+  claimLock(input.lockFile, { pid: 0, port: debugPort })
   const args = buildLaunchArgs({
     userDataDir: input.userDataDir,
     fingerprint: input.fingerprint,
     proxyPort: input.proxyPort,
+    proxyToken: input.proxyToken,
     debugPort,
     extensionDir: input.extensionDir,
     extraSwitches: input.extraSwitches,
@@ -98,16 +138,36 @@ export async function launchChromium(input: {
     sandbox: input.sandbox,
     startUrl: input.startUrl
   })
-  const child = spawn(input.binary, args, { stdio: 'ignore' })
-  if (!child.pid) throw new Error('Chrome did not start')
+  let child: ChildProcess
+  try {
+    child = spawn(input.binary, args, { stdio: 'ignore' })
+  } catch (error) {
+    rmSync(input.lockFile, { force: true })
+    throw error
+  }
+  if (!child.pid) {
+    rmSync(input.lockFile, { force: true })
+    throw new Error('Chrome did not start')
+  }
   writeFileSync(input.lockFile, JSON.stringify({ pid: child.pid, port: debugPort }))
+  let exitListener: (() => void) | null = null
+  let exited = false
+  child.on('exit', () => {
+    exited = true
+    rmSync(input.lockFile, { force: true })
+    exitListener?.()
+  })
   try {
     const wsEndpoint = await waitForDebugger(debugPort, child)
     return {
       pid: child.pid,
       debugPort,
       wsEndpoint,
-      stop: (force = false) => stopChild(child, input.lockFile, force)
+      stop: (force = false) => stopChild(child, input.lockFile, force),
+      onExit: (listener) => {
+        if (exited) listener()
+        else exitListener = listener
+      }
     }
   } catch (error) {
     await stopChild(child, input.lockFile, true)

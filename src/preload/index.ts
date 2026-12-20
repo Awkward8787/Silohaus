@@ -16,6 +16,12 @@ const api: SilohausApi = {
   bulk: call('bulk') as SilohausApi['bulk'],
   start: call('start') as SilohausApi['start'],
   stop: call('stop') as SilohausApi['stop'],
+  startMany: call('startMany') as SilohausApi['startMany'],
+  stopMany: call('stopMany') as SilohausApi['stopMany'],
+  licenseStatus: call('licenseStatus') as SilohausApi['licenseStatus'],
+  activateLicense: call('activateLicense') as SilohausApi['activateLicense'],
+  refreshLicense: call('refreshLicense') as SilohausApi['refreshLicense'],
+  checkForUpdates: call('checkForUpdates') as SilohausApi['checkForUpdates'],
   exportProfiles: call('exportProfiles') as SilohausApi['exportProfiles'],
   setPassword: call('setPassword') as SilohausApi['setPassword'],
   importCookies: call('importCookies') as SilohausApi['importCookies'],
@@ -42,6 +48,11 @@ const api: SilohausApi = {
     const wrapped = () => listener()
     ipcRenderer.on('silohaus:event', wrapped)
     return () => ipcRenderer.removeListener('silohaus:event', wrapped)
+  },
+  onCommand(listener) {
+    const wrapped = (_event: unknown, command: string) => listener(command)
+    ipcRenderer.on('silohaus:command', wrapped)
+    return () => ipcRenderer.removeListener('silohaus:command', wrapped)
   }
 }
 

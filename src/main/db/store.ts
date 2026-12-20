@@ -343,9 +343,11 @@ export function createStore(db: DatabaseSync, secrets: SecretBox, now: () => num
       assertProfile(input)
       const stamp = now()
       const profileId = id()
-      writeProfile(profileId, input, stamp, stamp, false)
-      replaceLinks(profileId, input.tagIds, input.extensionIds)
-      return this.getProfile(profileId)!
+      return transaction(() => {
+        writeProfile(profileId, input, stamp, stamp, false)
+        replaceLinks(profileId, input.tagIds, input.extensionIds)
+        return this.getProfile(profileId)!
+      })
     },
     updateProfile(profileId: string, input: ProfileInput): ProfileRecord {
       const current = this.getProfile(profileId)
@@ -354,9 +356,11 @@ export function createStore(db: DatabaseSync, secrets: SecretBox, now: () => num
         throw new Error('OS is fixed after the profile is created')
       }
       assertProfile(input)
-      writeProfile(profileId, input, current.createdAt, now(), true)
-      replaceLinks(profileId, input.tagIds, input.extensionIds)
-      return this.getProfile(profileId)!
+      return transaction(() => {
+        writeProfile(profileId, input, current.createdAt, now(), true)
+        replaceLinks(profileId, input.tagIds, input.extensionIds)
+        return this.getProfile(profileId)!
+      })
     },
     getProfile(profileId: string): ProfileRecord | null {
       const row = one('SELECT * FROM profiles WHERE id = ?', profileId)
@@ -474,6 +478,22 @@ export function createStore(db: DatabaseSync, secrets: SecretBox, now: () => num
       const token = randomBytes(32).toString('hex')
       this.updateSettings({ apiToken: token })
       return token
+    }
+  }
+
+  function transaction<T>(work: () => T): T {
+    db.exec('BEGIN')
+    try {
+      const value = work()
+      db.exec('COMMIT')
+      return value
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK')
+      } catch {
+        /* The transaction was already closed. */
+      }
+      throw error
     }
   }
 

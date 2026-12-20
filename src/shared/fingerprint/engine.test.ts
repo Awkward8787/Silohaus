@@ -56,4 +56,16 @@ describe('fingerprint-chromium flags', () => {
     expect(blocksUnproxiedUdp(fp)).toBe(false)
     expect(engineSeed({ fingerprintSeed: 0, seed: 'fallback' })).toBe(fingerprintSeedFrom('fallback'))
   })
+
+  it('keeps generated and migrated seeds divisible by 3 so deviceMemory stays 8', () => {
+    for (let index = 0; index < 200; index += 1) {
+      const os = index % 2 === 0 ? 'windows' : 'macos-arm'
+      const fp = generateFingerprint({ os, seed: `profile-${index}` })
+      expect(engineSeed(fp) % 3).toBe(0)
+      expect(fp.fingerprintSeed % 3).toBe(0)
+    }
+    expect(engineSeed({ fingerprintSeed: 10, seed: 'migrated' }) % 3).toBe(0)
+    expect(engineSeed({ fingerprintSeed: 16, seed: 'migrated' }) % 3).toBe(0)
+    expect(engineSeed({ fingerprintSeed: 32, seed: 'migrated' }) % 3).toBe(0)
+  })
 })

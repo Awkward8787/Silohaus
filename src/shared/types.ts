@@ -13,6 +13,7 @@ export type FailureReason =
   | 'refused'
   | 'dns'
   | 'direct_match'
+  | 'direct_unknown'
   | 'http'
   | 'empty'
   | 'forwarder'
@@ -119,7 +120,7 @@ export interface StorageToggles {
   serviceWorkers: boolean
 }
 
-export type DnsVerdict = 'pass' | 'warning' | 'leak' | 'unreachable'
+export type DnsVerdict = 'pass' | 'info' | 'warn' | 'leak' | 'unreachable'
 
 export interface DnsLeakResult {
   verdict: DnsVerdict

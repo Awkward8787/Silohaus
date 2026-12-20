@@ -1,15 +1,15 @@
 # Silohaus design
 
-Local-first desktop manager for isolated Chrome profiles. No account, no profile cap, no proxy cap. Windows and macOS are the packaged targets. The manager is Electron. Each profile is a separate Chrome for Testing (or installed Chrome/Edge) process.
+Local-first desktop manager for isolated browser profiles. No profile cap and no proxy cap. Windows and macOS are the packaged targets. The manager is Electron. Each profile is a separate fingerprint-chromium process. Silohaus does not launch Google Chrome or Microsoft Edge.
 
 ## Decisions
 
 - Name is Silohaus. License stays AGPLv3.
 - v1 is local only. No cloud sync, teams, or subscription.
 - Installers are unsigned. macOS Gatekeeper and Windows SmartScreen will warn.
-- Chromium binaries are not committed. `scripts/download-chromium.mjs` fetches the pinned Chrome for Testing build (159.0.8154.112) at package time. Runtime falls back to installed Google Chrome or Microsoft Edge.
+- Chromium binaries are not committed. `scripts/download-chromium.mjs` fetches the pinned fingerprint-chromium build from `chromium-version.json` at package time. A path in Settings must be that patched build. Stock Chrome and Edge are refused.
 - Storage is `node:sqlite` (`DatabaseSync`). Secrets use Electron `safeStorage` when the OS keychain is available, and AES-256-GCM with a `0600` key file in user data when it is not. Ciphertext is prefixed (`ss1:` / `aes1:`) so either format can be read.
-- Spoofing is launch flags, CDP emulation, and a bundled extension injected at `document_start`. It is not a patched browser engine. The README states what that cannot hide.
+- Spoofing is fingerprint-chromium launch flags, a persistent CDP session for geolocation and screen metrics, and the check-page extension. The README states what the engine does not hide.
 - Android profiles are out of scope. macOS reports `MacIntel` as `navigator.platform`, matching Chrome, including on Apple Silicon. `navigator.deviceMemory` is capped at 8, matching Chrome.
 - A profile OS is fixed after creation.
 - Canvas, audio, and ClientRects noise default off.

@@ -21,9 +21,9 @@ Silohaus is free software under the GNU Affero General Public License v3.0. See 
 
 Profiles launch [fingerprint-chromium 148.0.7778.215](https://github.com/adryfish/fingerprint-chromium/releases/tag/148.0.7778.215), a C++-patched Chromium build (BSD-3-Clause). Each profile has a 32-bit seed. Silohaus passes that seed, platform, brand, hardware concurrency, screen size, timezone, language, and the local proxy to the engine. Canvas, WebGL, audio, fonts, and ClientRects are spoofed by the engine unless you turn a surface off, which adds `--disable-spoofing`.
 
-With a proxy, Chrome is also started with `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1` so hostnames are not resolved on this computer. WebRTC unproxied UDP is blocked unless you turn that off.
+With a proxy, fingerprint-chromium is started with `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1`, `--disable-quic`, DNS-over-HTTPS off, and `--webrtc-ip-handling-policy=disable_non_proxied_udp`. The local forwarder requires a per-session token. SOCKS upstreams use `socks5h://` and `socks4a://`.
 
-The check page and the proxy checker query `https://edns.ip-api.com/json` through the proxy, and fall back to bash.ws. A resolver that matches this computer’s direct IP is a leak. A country mismatch is a warning. If the endpoint cannot be reached, the result is unreachable, not a pass.
+The check page and the proxy checker query `https://edns.ip-api.com/json` through the proxy, and fall back to bash.ws, reading every resolver row. A resolver that matches this computer’s direct address is a leak and blocks launch. A public resolver such as Google, Cloudflare, Quad9, OpenDNS, or NextDNS is reported as info and the launch is allowed. A different-country resolver that is not public is a caution and still allowed. If the endpoint cannot be reached, the result is unreachable: launch is allowed only when the structural locks passed.
 
 The engine does not emulate a phone. A profile password locks cookie export in Silohaus. It does not encrypt the Chromium profile folder. Proxy passwords and stored cookies are encrypted with the OS keychain when Electron `safeStorage` is available, and with a local AES key file otherwise. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
@@ -51,11 +51,11 @@ node scripts/download-chromium.mjs linux64
 node scripts/download-chromium.mjs macos
 ```
 
-The macOS package is a DMG and is downloaded on a Mac. If that folder is missing, Silohaus uses the Chromium path in Settings, then Google Chrome or Microsoft Edge.
+The macOS package is a DMG and is downloaded on a Mac. If that folder is missing, set the fingerprint-chromium path in Settings. Silohaus does not open Google Chrome or Microsoft Edge.
 
 ## Installers
 
-Installers are unsigned. macOS Gatekeeper asks you to open the app from the Finder context menu the first time. Windows SmartScreen shows a warning. Signing needs paid certificates and is not part of this repository.
+Installer builds pass `--publish never`, so a push to `main` does not wait for `GH_TOKEN`. Signing and notarization are described in [docs/OPERATOR-GUIDE.md](docs/OPERATOR-GUIDE.md). Unsigned builds still ask Gatekeeper and SmartScreen to confirm the app the first time.
 
 GitHub Actions:
 

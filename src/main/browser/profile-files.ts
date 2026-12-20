@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromeBookmarks } from '../../shared/bookmarks'
 import type { BookmarkEntry, StorageToggles } from '../../shared/types'
@@ -21,7 +21,7 @@ export function writeProfileFiles(userDataDir: string, bookmarks: BookmarkEntry[
   mkdirSync(dir, { recursive: true })
   const bookmarkFile = join(dir, 'Bookmarks')
   const existing = existsSync(bookmarkFile) ? readFileSync(bookmarkFile, 'utf8') : undefined
-  writeFileSync(bookmarkFile, chromeBookmarks(bookmarks, existing))
+  writeAtomic(bookmarkFile, chromeBookmarks(bookmarks, existing))
   const prefFile = join(dir, 'Preferences')
   const prefs = existsSync(prefFile) ? (JSON.parse(readFileSync(prefFile, 'utf8')) as Record<string, unknown>) : {}
   const profile = (prefs.profile as Record<string, unknown> | undefined) ?? {}
@@ -31,5 +31,11 @@ export function writeProfileFiles(userDataDir: string, bookmarks: BookmarkEntry[
   profile.password_manager_enabled = storage.passwords
   prefs.profile = profile
   applyLeakPreferences(prefs, proxied)
-  writeFileSync(prefFile, JSON.stringify(prefs))
+  writeAtomic(prefFile, JSON.stringify(prefs))
+}
+
+function writeAtomic(file: string, contents: string) {
+  const temporary = `${file}.${process.pid}.tmp`
+  writeFileSync(temporary, contents)
+  renameSync(temporary, file)
 }
