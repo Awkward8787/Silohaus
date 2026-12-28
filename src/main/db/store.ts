@@ -39,6 +39,13 @@ export interface TemplateBody {
   startPages: string[]
   openCheck: boolean
   notes?: string
+  bookmarks?: BookmarkEntry[]
+  extensionIds?: string[]
+  storage?: Partial<StorageToggles>
+  fingerprint?: Partial<Fingerprint>
+  requireProxy?: ProxyRequirement
+  protectFromApi?: boolean
+  launchSwitches?: string
 }
 export interface TemplateRecord {
   id: string

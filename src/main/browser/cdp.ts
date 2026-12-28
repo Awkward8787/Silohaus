@@ -199,3 +199,46 @@ export async function preparePage(input: {
   }
   return session
 }
+
+interface RawCdpCookie {
+  name?: string
+  value?: string
+  domain?: string
+  path?: string
+  expires?: number
+  httpOnly?: boolean
+  secure?: boolean
+  sameSite?: string
+}
+
+function normalizeSameSite(value: string | undefined): CookieRecord['sameSite'] {
+  if (value === 'Strict' || value === 'None' || value === 'Lax') return value
+  return 'Lax'
+}
+
+export async function getAllCookies(client: CdpClient, timeoutMs = 4000): Promise<CookieRecord[]> {
+  let raw: RawCdpCookie[] = []
+  try {
+    const result = (await client.send('Storage.getCookies', {}, undefined, timeoutMs)) as { cookies?: RawCdpCookie[] }
+    if (Array.isArray(result?.cookies)) raw = result.cookies
+  } catch {
+    try {
+      const result = (await client.send('Network.getAllCookies', {}, undefined, timeoutMs)) as { cookies?: RawCdpCookie[] }
+      if (Array.isArray(result?.cookies)) raw = result.cookies
+    } catch {
+      return []
+    }
+  }
+  return raw
+    .filter((cookie) => typeof cookie.name === 'string' && typeof cookie.domain === 'string')
+    .map((cookie) => ({
+      domain: cookie.domain!,
+      name: cookie.name!,
+      value: typeof cookie.value === 'string' ? cookie.value : '',
+      path: typeof cookie.path === 'string' && cookie.path ? cookie.path : '/',
+      expires: typeof cookie.expires === 'number' && Number.isFinite(cookie.expires) && cookie.expires > 0 ? Math.floor(cookie.expires) : 0,
+      httpOnly: Boolean(cookie.httpOnly),
+      secure: Boolean(cookie.secure),
+      sameSite: normalizeSameSite(cookie.sameSite)
+    }))
+}

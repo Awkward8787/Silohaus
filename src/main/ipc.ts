@@ -23,6 +23,7 @@ const METHODS = [
   'setPassword',
   'importCookies',
   'exportCookies',
+  'cookieRobot',
   'saveProxy',
   'importProxies',
   'deleteProxies',

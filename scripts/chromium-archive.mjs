@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
@@ -75,6 +75,14 @@ export function assertSha256(bytes, expected, label) {
   }
 }
 
+export async function writeIntegrityReceipt(root, { version, platform, archiveSha256, binaryPath }) {
+  const binarySha256 = sha256Of(await readFile(binaryPath))
+  const binaryRelativePath = relative(root, binaryPath).replaceAll('\\', '/')
+  const receipt = { version, platform, archiveSha256, binaryRelativePath, binarySha256 }
+  await writeFile(join(root, 'integrity.json'), JSON.stringify(receipt, null, 2))
+  return receipt
+}
+
 export async function downloadChrome(platform, version, resourcesRoot = join('resources', 'chromium'), expectedSha256) {
   if (!expectedSha256) throw new Error(`No SHA-256 is pinned for ${platform}`)
   if (platform === 'macos') return downloadMacDmg(version, resourcesRoot, expectedSha256)
@@ -82,10 +90,10 @@ export async function downloadChrome(platform, version, resourcesRoot = join('re
   if (platform !== 'win64') throw new Error(`Unknown fingerprint-chromium platform ${platform}`)
   const root = join(resourcesRoot, 'win64')
   const url = `${RELEASE}/${version}/ungoogled-chromium_${version}-1.1_windows_x64.zip`
-  await downloadZip(url, root, 'chrome.exe', expectedSha256)
+  await downloadZip(url, root, 'chrome.exe', expectedSha256, version)
 }
 
-async function downloadZip(url, root, marker, expectedSha256) {
+async function downloadZip(url, root, marker, expectedSha256, version) {
   await rm(root, { recursive: true, force: true })
   await mkdir(root, { recursive: true })
   const zipPath = join(tmpdir(), `silohaus-${marker}.zip`)
@@ -93,6 +101,12 @@ async function downloadZip(url, root, marker, expectedSha256) {
   try {
     await unzipArchive(zipPath, root)
     await hoistChrome(root, marker)
+    await writeIntegrityReceipt(root, {
+      version,
+      platform: 'win64',
+      archiveSha256: expectedSha256,
+      binaryPath: join(root, marker)
+    })
   } finally {
     await rm(zipPath, { force: true })
   }
@@ -107,12 +121,20 @@ async function downloadLinux(version, resourcesRoot, expectedSha256) {
   await saveUrl(url, archive, expectedSha256, 'linux64')
   try {
     await exec('tar', ['-xJf', archive, '-C', root])
-    if (existsSync(join(root, 'chrome')) || existsSync(join(root, 'chromium'))) return
-    try {
-      await hoistChrome(root, 'chrome')
-    } catch {
-      await hoistChrome(root, 'chromium')
+    if (!existsSync(join(root, 'chrome')) && !existsSync(join(root, 'chromium'))) {
+      try {
+        await hoistChrome(root, 'chrome')
+      } catch {
+        await hoistChrome(root, 'chromium')
+      }
     }
+    const binaryPath = existsSync(join(root, 'chrome')) ? join(root, 'chrome') : join(root, 'chromium')
+    await writeIntegrityReceipt(root, {
+      version,
+      platform: 'linux64',
+      archiveSha256: expectedSha256,
+      binaryPath
+    })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'extract failed'
     throw new Error(`Could not unpack the Linux fingerprint-chromium archive. ${message}`)
@@ -147,6 +169,12 @@ async function downloadMacDmg(version, resourcesRoot, expectedSha256) {
     const arch = arm && intel ? 'universal' : arm ? 'arm64' : intel ? 'x86_64' : 'unknown'
     await writeFile(join(root, 'arch.txt'), `${arch}\n${text}`)
     if (arch === 'unknown') throw new Error(`Unrecognized Chromium binary: ${text}`)
+    await writeIntegrityReceipt(root, {
+      version,
+      platform: 'macos',
+      archiveSha256: expectedSha256,
+      binaryPath: binary
+    })
   } finally {
     await exec('hdiutil', ['detach', mount]).catch(() => exec('hdiutil', ['detach', '-force', mount]))
     await rm(dmg, { force: true })

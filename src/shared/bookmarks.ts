@@ -9,14 +9,61 @@ export function parseBookmarkLine(line: string): BookmarkEntry | null {
   return { name, url }
 }
 
+function maxBookmarkId(node: ChromeBookmarkNode): number {
+  let max = Number(node.id) || 0
+  for (const child of node.children ?? []) {
+    max = Math.max(max, maxBookmarkId(child))
+  }
+  return max
+}
+
+/**
+ * Merges profile bookmarks into Chromium's Bookmarks bar without clobbering
+ * bookmarks or folders the user added inside the browser.
+ */
 export function chromeBookmarks(entries: BookmarkEntry[], existing?: string): string {
-  const root = existing ? (JSON.parse(existing) as ChromeBookmarkFile) : emptyFile()
-  root.roots.bookmark_bar.children = entries.map((entry, index) => ({
-    type: 'url',
-    id: String(index + 10),
-    name: entry.name,
-    url: entry.url
-  }))
+  let root: ChromeBookmarkFile
+  try {
+    root = existing ? (JSON.parse(existing) as ChromeBookmarkFile) : emptyFile()
+    if (!root?.roots?.bookmark_bar || !Array.isArray(root.roots.bookmark_bar.children)) {
+      root = emptyFile()
+    }
+  } catch {
+    root = emptyFile()
+  }
+  const existingChildren = [...root.roots.bookmark_bar.children]
+  const indexByUrl = new Map<string, number>()
+  existingChildren.forEach((child, idx) => {
+    if (child.type === 'url' && typeof child.url === 'string') {
+      indexByUrl.set(child.url, idx)
+    }
+  })
+  let nextId = Math.max(
+    10,
+    maxBookmarkId(root.roots.bookmark_bar),
+    maxBookmarkId(root.roots.other),
+    maxBookmarkId(root.roots.synced)
+  ) + 1
+
+  for (const entry of entries) {
+    const existingIdx = indexByUrl.get(entry.url)
+    if (existingIdx !== undefined) {
+      existingChildren[existingIdx] = {
+        ...existingChildren[existingIdx],
+        name: entry.name,
+        url: entry.url
+      }
+    } else {
+      indexByUrl.set(entry.url, existingChildren.length)
+      existingChildren.push({
+        type: 'url',
+        id: String(nextId++),
+        name: entry.name,
+        url: entry.url
+      })
+    }
+  }
+  root.roots.bookmark_bar.children = existingChildren
   root.roots.bookmark_bar.date_modified = String(Math.floor(Date.now() / 1000))
   return JSON.stringify(root, null, 2)
 }

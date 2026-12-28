@@ -4,6 +4,15 @@ export interface ApiResult {
   contentType: string
 }
 
+export class ApiHttpError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
 export interface ApiDeps {
   token: string
   version: string
@@ -18,6 +27,10 @@ export interface ApiDeps {
   createProfile?: (body: Record<string, unknown>) => Promise<unknown>
   updateProfile?: (id: string, body: Record<string, unknown>) => Promise<unknown>
   deleteProfile?: (id: string) => Promise<unknown>
+  listProxies?: () => unknown
+  createProxy?: (body: Record<string, unknown>) => Promise<unknown>
+  deleteProxy?: (id: string) => Promise<unknown>
+  cookieRobot?: (body: Record<string, unknown>) => Promise<unknown>
 }
 
 export async function routeApi(
@@ -40,34 +53,67 @@ export async function routeApi(
       return json(400, { error: 'Request body is not JSON' })
     }
   }
-  if (request.method === 'GET' && url.pathname === '/api/version') return json(200, { version: deps.version })
-  if (request.method === 'GET' && url.pathname === '/api/profiles/active') return json(200, { profiles: deps.active() })
-  if (request.method === 'GET' && url.pathname === '/api/profiles') return json(200, { profiles: deps.listProfiles ? deps.listProfiles() : [] })
-  const profileId = url.pathname.startsWith('/api/profiles/') ? decodeURIComponent(url.pathname.slice('/api/profiles/'.length)) : ''
-  const reserved = new Set(['active', 'start', 'stop', 'one-time'])
-  if (request.method === 'GET' && profileId && !reserved.has(profileId)) {
-    if (!deps.getProfile) return json(404, { error: 'Not found' })
-    const profile = deps.getProfile(profileId)
-    if (!profile) return json(404, { error: 'Profile not found' })
-    return json(200, profile)
+
+  try {
+    if (request.method === 'GET' && url.pathname === '/api/version') return json(200, { version: deps.version })
+    if (request.method === 'GET' && url.pathname === '/api/profiles/active') return json(200, { profiles: deps.active() })
+    if (request.method === 'GET' && url.pathname === '/api/profiles') return json(200, { profiles: deps.listProfiles ? deps.listProfiles() : [] })
+    const profileId = url.pathname.startsWith('/api/profiles/') ? decodeURIComponent(url.pathname.slice('/api/profiles/'.length)) : ''
+    const reserved = new Set(['active', 'start', 'stop', 'one-time', 'cookie-robot'])
+    if (request.method === 'GET' && profileId && !reserved.has(profileId)) {
+      if (!deps.getProfile) return json(404, { error: 'Not found' })
+      const profile = deps.getProfile(profileId)
+      if (!profile) return json(404, { error: 'Profile not found' })
+      return json(200, profile)
+    }
+    if (request.method === 'POST' && url.pathname === '/api/profiles') {
+      if (!deps.createProfile) return json(404, { error: 'Not found' })
+      return respond(await deps.createProfile(body))
+    }
+    if ((request.method === 'PATCH' || request.method === 'PUT') && profileId && !reserved.has(profileId)) {
+      if (!deps.updateProfile) return json(404, { error: 'Not found' })
+      return respond(await deps.updateProfile(profileId, body))
+    }
+    if (request.method === 'DELETE' && profileId && !reserved.has(profileId)) {
+      if (!deps.deleteProfile) return json(404, { error: 'Not found' })
+      return respond(await deps.deleteProfile(profileId))
+    }
+    if (request.method === 'POST' && url.pathname === '/api/profiles/start') return respond(await deps.start(body))
+    if (request.method === 'POST' && url.pathname === '/api/profiles/stop') return respond(await deps.stop(body))
+    if (request.method === 'POST' && url.pathname === '/api/profiles/one-time') return respond(await deps.oneTime(body))
+    if (request.method === 'POST' && url.pathname === '/api/profiles/cookie-robot') {
+      if (!deps.cookieRobot) return json(404, { error: 'Not found' })
+      return respond(await deps.cookieRobot(body))
+    }
+
+    if (request.method === 'GET' && url.pathname === '/api/proxies') {
+      if (!deps.listProxies) return json(404, { error: 'Not found' })
+      return json(200, { proxies: deps.listProxies() })
+    }
+    if (request.method === 'POST' && url.pathname === '/api/proxies') {
+      if (!deps.createProxy) return json(404, { error: 'Not found' })
+      return respond(await deps.createProxy(body))
+    }
+    if (request.method === 'POST' && url.pathname === '/api/proxies/check') return respond(await deps.check(body))
+    const proxyId = url.pathname.startsWith('/api/proxies/') ? decodeURIComponent(url.pathname.slice('/api/proxies/'.length)) : ''
+    if (request.method === 'DELETE' && proxyId && proxyId !== 'check') {
+      if (!deps.deleteProxy) return json(404, { error: 'Not found' })
+      return respond(await deps.deleteProxy(proxyId))
+    }
+    return json(404, { error: 'Not found' })
+  } catch (error) {
+    if (error instanceof ApiHttpError) return json(error.status, { error: error.message })
+    const message = error instanceof Error ? error.message : 'Internal error'
+    return json(400, { error: message })
   }
-  if (request.method === 'POST' && url.pathname === '/api/profiles') {
-    if (!deps.createProfile) return json(404, { error: 'Not found' })
-    return json(200, await deps.createProfile(body))
+}
+
+function respond(result: unknown): ApiResult {
+  if (result && typeof result === 'object' && '__status' in result && typeof (result as { __status?: unknown }).__status === 'number') {
+    const { __status, ...rest } = result as Record<string, unknown>
+    return json(__status as number, rest)
   }
-  if (request.method === 'PATCH' && profileId && !reserved.has(profileId)) {
-    if (!deps.updateProfile) return json(404, { error: 'Not found' })
-    return json(200, await deps.updateProfile(profileId, body))
-  }
-  if (request.method === 'DELETE' && profileId && !reserved.has(profileId)) {
-    if (!deps.deleteProfile) return json(404, { error: 'Not found' })
-    return json(200, await deps.deleteProfile(profileId))
-  }
-  if (request.method === 'POST' && url.pathname === '/api/profiles/start') return json(200, await deps.start(body))
-  if (request.method === 'POST' && url.pathname === '/api/profiles/stop') return json(200, await deps.stop(body))
-  if (request.method === 'POST' && url.pathname === '/api/profiles/one-time') return json(200, await deps.oneTime(body))
-  if (request.method === 'POST' && url.pathname === '/api/proxies/check') return json(200, await deps.check(body))
-  return json(404, { error: 'Not found' })
+  return json(200, result)
 }
 
 function authorized(headers: Record<string, string | undefined>, token: string): boolean {
