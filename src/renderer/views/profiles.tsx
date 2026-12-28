@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ProfileListItem, Snapshot } from '../../shared/bridge'
 import { queryProfiles, type ProfileQuery } from '../../shared/profiles/query'
 import { freshnessLabel } from '../../shared/proxy/status'
-import { generateFingerprint, hostFingerprintOs } from '../../shared/fingerprint/generate'
+import { resolveTemplateDraft } from '../../shared/profiles/template'
 import { backend } from '../api'
 import { ProfileMark, formatWhen } from '../App'
 import { RowMenu, SelectBox, runTask } from '../ui'
@@ -90,29 +90,13 @@ export function ProfilesView({ snap, onError, onNotice }: { snap: Snapshot; onEr
 
   async function quick() {
     try {
-    const template = snap.templates.find((item) => item.active)
-    const os = template?.body.os ?? hostFingerprintOs()
-    const fingerprint = generateFingerprint({ os, osVersion: template?.body.osVersion })
-    const profile = await backend().saveProfile({
-      name: `Profile ${snap.counts.profiles + 1}`,
-      icon: 'silo',
-      iconColor: 'moss',
-      folderId: template?.body.folderId ?? null,
-      notes: template?.body.notes ?? '',
-      proxyId: template?.body.proxyMode === 'specific' ? template.body.proxyId ?? null : null,
-      templateId: template?.id ?? null,
-      tagIds: template?.body.tagIds ?? [],
-      extensionIds: [],
-      startPages: template?.body.startPages ?? [],
-      openCheck: template?.body.openCheck ?? true,
-      bookmarks: [],
-      storage: { cookies: true, passwords: true, extensions: true, localStorage: true, history: true, bookmarks: true, serviceWorkers: true },
-      fingerprint,
-      requireProxy: 'inherit',
-      protectFromApi: false,
-      launchSwitches: '',
-      oneTime: false
+    const template = snap.templates.find((item) => item.active) ?? null
+    const draft = resolveTemplateDraft({
+      template,
+      proxies: snap.proxies,
+      name: `Profile ${snap.counts.profiles + 1}`
     })
+    const profile = await backend().saveProfile(draft)
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setDrawer(profile.id)
     onNotice(`Created ${profile.name}`)

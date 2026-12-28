@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { generateFingerprint } from './generate'
 import {
+  ENGINE_CAPABILITIES,
   blocksUnproxiedUdp,
   disableSpoofingList,
   engineSeed,
   fingerprintFlags,
   fingerprintSeedFrom,
-  newFingerprintSeed
+  newFingerprintSeed,
+  platformVersionForEngine
 } from './engine'
 
 describe('fingerprint-chromium flags', () => {
@@ -20,15 +22,18 @@ describe('fingerprint-chromium flags', () => {
     expect(fresh).toBeLessThanOrEqual(0xffff_ffff)
   })
 
-  it('passes the engine switches and locks DNS and unproxied UDP', () => {
-    const fp = generateFingerprint({ os: 'windows', seed: 'engine-flags' })
+  it('passes normalized Windows Client Hints platformVersion and locks DNS and unproxied UDP', () => {
+    const fp = generateFingerprint({ os: 'windows', osVersion: '10.0.22631', seed: 'engine-flags' })
+    expect(platformVersionForEngine(fp)).toBe('15.0.0')
     const flags = fingerprintFlags(fp, { timezone: 'Europe/Berlin', locale: 'de-DE', languages: ['de-DE', 'de'] })
     expect(flags).toContain(`--fingerprint=${fp.fingerprintSeed}`)
     expect(flags).toContain('--fingerprint-platform=windows')
-    expect(flags).toContain(`--fingerprint-platform-version=${fp.osVersion}`)
+    expect(flags).toContain('--fingerprint-platform-version=15.0.0')
+    expect(flags).not.toContain('--fingerprint-platform-version=10.0.22631')
     expect(flags).toContain('--fingerprint-brand=Chrome')
     expect(flags).toContain('--fingerprint-brand-version=148.0.7778.215')
     expect(flags).toContain(`--fingerprint-hardware-concurrency=${fp.cores}`)
+    expect(flags).toContain(`--force-device-scale-factor=${fp.screen.scale}`)
     expect(flags).toContain('--timezone=Europe/Berlin')
     expect(flags).toContain('--lang=de-DE')
     expect(flags).toContain('--accept-lang=de-DE,de')
@@ -39,6 +44,19 @@ describe('fingerprint-chromium flags', () => {
     fp.webrtc = 'real'
     const locked = fingerprintFlags(fp, { timezone: 'UTC', locale: 'en-US', languages: ['en-US'] }, { proxied: true })
     expect(locked).toContain('--webrtc-ip-handling-policy=disable_non_proxied_udp')
+  })
+
+  it('supports Opera and Vivaldi brands and exposes engine capabilities', () => {
+    const fp = generateFingerprint({ os: 'windows', osVersion: '10.0.19045', seed: 'brands' })
+    fp.brand = 'Opera'
+    const operaFlags = fingerprintFlags(fp, { timezone: 'UTC', locale: 'en-US', languages: ['en-US'] })
+    expect(operaFlags).toContain('--fingerprint-brand=Opera')
+    expect(operaFlags).toContain('--fingerprint-platform-version=10.0.0')
+    fp.brand = 'Vivaldi'
+    const vivaldiFlags = fingerprintFlags(fp, { timezone: 'UTC', locale: 'en-US', languages: ['en-US'] })
+    expect(vivaldiFlags).toContain('--fingerprint-brand=Vivaldi')
+    expect(ENGINE_CAPABILITIES.nativeSwitches).toContain('platformVersion')
+    expect(ENGINE_CAPABILITIES.unsupportedByEngine.length).toBeGreaterThan(0)
   })
 
   it('maps real surfaces to --disable-spoofing and leaves UDP open when protection is off', () => {

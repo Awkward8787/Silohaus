@@ -6,6 +6,7 @@ const ID_METHODS = new Set([
   'setPassword',
   'importCookies',
   'exportCookies',
+  'cookieRobot',
   'deleteTag',
   'deleteTemplate',
   'deleteExtension',
@@ -26,7 +27,8 @@ export function ipcArgsValid(method: string, args: unknown, mainFrame: boolean):
   if (method === 'saveProfile' && (args[0] === null || typeof args[0] !== 'object')) return 'A profile draft is required.'
   if (method === 'activateLicense') {
     const body = args[0] as { email?: unknown; key?: unknown } | undefined
-    if (!body || typeof body.email !== 'string' || typeof body.key !== 'string') return 'Email and license key are required.'
+    if (!body || typeof body.email !== 'string' || !body.email.trim()) return 'Email is required.'
+    if (body.key !== undefined && typeof body.key !== 'string') return 'License key must be a string.'
   }
   return null
 }

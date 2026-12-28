@@ -86,6 +86,14 @@ export interface ProxyView {
 export interface FolderView { id: string; name: string }
 export interface TagView { id: string; name: string; color: string }
 export interface ExtensionView { id: string; name: string; source: 'unpacked' | 'store'; path: string | null; storeId: string | null }
+export interface CookieRobotView {
+  ok: boolean
+  visited: string[]
+  failed: Array<{ url: string; error: string }>
+  cookiesCollected: number
+  message?: string
+}
+
 export interface TemplateView {
   id: string
   name: string
@@ -101,6 +109,13 @@ export interface TemplateView {
     startPages: string[]
     openCheck: boolean
     notes?: string
+    bookmarks?: BookmarkEntry[]
+    extensionIds?: string[]
+    storage?: Partial<StorageToggles>
+    fingerprint?: Partial<Fingerprint>
+    requireProxy?: ProxyRequirement
+    protectFromApi?: boolean
+    launchSwitches?: string
   }
 }
 
@@ -142,24 +157,25 @@ export interface BulkPatch {
 export interface SilohausApi {
   snapshot(): Promise<Snapshot>
   getProfile(id: string): Promise<ProfileDetail | null>
-  saveProfile(draft: ProfileDraft, id?: string): Promise<ProfileDetail>
+  saveProfile(draft: ProfileDraft, id?: string, password?: string): Promise<ProfileDetail>
   cloneProfile(id: string): Promise<ProfileDetail>
   trash(ids: string[]): Promise<void>
   restore(ids: string[]): Promise<void>
   purge(): Promise<number>
   bulk(ids: string[], patch: BulkPatch): Promise<void>
-  start(id: string, launchAnyway?: boolean): Promise<LaunchResponse>
+  start(id: string, launchAnyway?: boolean, password?: string): Promise<LaunchResponse>
   stop(id: string, force?: boolean): Promise<void>
   startMany(ids: string[]): Promise<LaunchResponse[]>
   stopMany(ids: string[]): Promise<void>
   licenseStatus(): Promise<LicenseView>
-  activateLicense(input: { email: string; key: string }): Promise<LicenseView>
+  activateLicense(input: { email: string; key?: string; deviceName?: string }): Promise<LicenseView>
   refreshLicense(): Promise<LicenseView>
   checkForUpdates(): Promise<UpdateView>
   exportProfiles(ids: string[]): Promise<string>
   setPassword(id: string, password: string | null): Promise<void>
   importCookies(id: string, text: string): Promise<number>
   exportCookies(id: string, format: 'json' | 'mozilla' | 'netscape', password: string): Promise<string>
+  cookieRobot(id: string, input: { urls: string[]; dwellMs?: number; headless?: boolean; password?: string }): Promise<CookieRobotView>
   saveProxy(input: { id?: string; name: string; raw: string; changeIpUrl?: string; keepPassword?: boolean }): Promise<ProxyView>
   importProxies(text: string, namePrefix?: string): Promise<{ added: number; errors: string[] }>
   deleteProxies(ids: string[]): Promise<void>

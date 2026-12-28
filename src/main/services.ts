@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { routeApi } from '../shared/api/route'
+import { ApiHttpError, routeApi } from '../shared/api/route'
 import type { LaunchResponse, ProfileDraft, ProfileListItem, SilohausApi, Snapshot } from '../shared/bridge'
 import { pageConfig, renderCheckPage } from '../shared/fingerprint/check-page'
 import { checkExtensionUrl } from '../shared/fingerprint/extension-page'
@@ -16,9 +16,12 @@ import { buildLaunchArgs } from '../shared/launch/args'
 import { verifyLaunchLocks } from '../shared/launch/locks'
 import { mapPool, runProxyCheck } from '../shared/proxy/check'
 import { proxyFreshness } from '../shared/proxy/status'
-import type { CheckResult, Fingerprint } from '../shared/types'
+import { resolveTemplateDraft } from '../shared/profiles/template'
+import type { BookmarkEntry, CheckResult, Fingerprint, ProxyRequirement, StorageToggles } from '../shared/types'
 import { startApiServer } from './api/server'
-import { preparePage } from './browser/cdp'
+import { getAllCookies, preparePage, type PersistentCdp } from './browser/cdp'
+import { runCookieRobotOnCdp } from './browser/cookie-robot'
+import { downloadAndUnpackStoreExtension } from './browser/extensions'
 import { chromiumHashMatches } from './browser/integrity'
 import { chromeVersion, launchChromium, profilePaths, sweepStaleLocks } from './browser/launch'
 import { createLicenseClient } from './license/client'
@@ -37,7 +40,7 @@ interface Session {
   debugPort: number
   wsEndpoint: string
   forwarder: { port: number; token: string; close: () => Promise<void> } | null
-  cdp: { close: () => void } | null
+  cdp: PersistentCdp | null
   stopping: boolean
   live: 'checking' | 'ok' | 'lost' | 'direct'
   exitIp: string | null
@@ -243,7 +246,7 @@ export function createBackend(options: {
     }
   }
 
-  async function startProfile(id: string, extra: { launchAnyway?: boolean; headless?: boolean; flags?: string } = {}): Promise<LaunchResponse> {
+  async function startProfile(id: string, extra: { launchAnyway?: boolean; headless?: boolean; flags?: string; password?: string } = {}): Promise<LaunchResponse> {
     const pending = inflight.get(id)
     if (pending) return pending
     const job = launchProfile(id, extra).finally(() => {
@@ -255,11 +258,18 @@ export function createBackend(options: {
     return job
   }
 
-  async function launchProfile(id: string, extra: { launchAnyway?: boolean; headless?: boolean; flags?: string } = {}): Promise<LaunchResponse> {
+  async function launchProfile(id: string, extra: { launchAnyway?: boolean; headless?: boolean; flags?: string; password?: string } = {}): Promise<LaunchResponse> {
     const denied = writableMessage()
     if (denied) return { ok: false, action: 'block', message: denied }
     const profile = store.getProfile(id)
     if (!profile) return { ok: false, message: 'Profile not found' }
+    if (profile.passwordSet && !store.checkPassword(id, extra.password ?? '')) {
+      return {
+        ok: false,
+        action: 'block',
+        message: extra.password ? 'Profile password does not match' : 'Profile password is required'
+      }
+    }
     const existing = sessions.get(id)
     if (existing) {
       return { ok: true, profileId: id, wsEndpoint: existing.wsEndpoint, debugPort: existing.debugPort, exitIp: existing.exitIp, country: existing.country }
@@ -434,7 +444,7 @@ export function createBackend(options: {
       sandbox: options.sandbox !== false && process.env.SILOHAUS_NO_SANDBOX !== '1',
       startUrl: 'about:blank'
     })
-    let cdp: { close: () => void }
+    let cdp: PersistentCdp
     try {
       cdp = await preparePage({
         wsEndpoint: handle.wsEndpoint,
@@ -524,6 +534,17 @@ export function createBackend(options: {
     if (!session || session.stopping) return
     session.stopping = true
     if (session.timer) clearInterval(session.timer)
+    if (!force && session.cdp) {
+      try {
+        const profile = store.getProfile(id)
+        if (profile?.storage.cookies !== false) {
+          const liveCookies = await getAllCookies(session.cdp.client, 1500)
+          if (liveCookies.length > 0) store.importCookies(id, liveCookies)
+        }
+      } catch {
+        /* Browser may already be closing; keep previously stored cookies. */
+      }
+    }
     try {
       session.cdp?.close()
     } catch {
@@ -557,8 +578,14 @@ export function createBackend(options: {
   const api: Omit<SilohausApi, 'onEvent' | 'onCommand'> = {
     snapshot: async () => snapshot(),
     getProfile: async (id) => store.getProfile(id),
-    saveProfile: async (draft, id) => {
+    saveProfile: async (draft, id, password) => {
       requireWritable()
+      if (id) {
+        const existing = store.getProfile(id)
+        if (existing?.passwordSet && !store.checkPassword(id, password ?? '')) {
+          throw new Error('Profile password does not match')
+        }
+      }
       const input = draftToInput(draft)
       const saved = id ? store.updateProfile(id, input) : store.createProfile(input)
       changed()
@@ -594,7 +621,7 @@ export function createBackend(options: {
       store.bulk(ids, patch)
       changed()
     },
-    start: (id, launchAnyway) => startProfile(id, { launchAnyway }),
+    start: (id, launchAnyway, password) => startProfile(id, { launchAnyway, password }),
     stop: (id, force) => stopProfile(id, force),
     startMany: async (ids) => {
       const results = []
@@ -605,7 +632,7 @@ export function createBackend(options: {
       for (const id of ids) await stopProfile(id)
     },
     licenseStatus: async () => license.status(),
-    activateLicense: async (input: { email: string; key: string }) => {
+    activateLicense: async (input: { email: string; key?: string; deviceName?: string }) => {
       const status = await license.activate(input)
       changed()
       return status
@@ -638,9 +665,54 @@ export function createBackend(options: {
     exportCookies: async (id, format, password) => {
       const profile = store.getProfile(id)
       if (profile?.passwordSet && !store.checkPassword(id, password)) throw new Error('Profile password does not match')
-      const text = formatCookies(store.exportCookies(id), format)
+      const session = sessions.get(id)
+      let cookies = store.exportCookies(id)
+      if (session?.cdp) {
+        const liveCookies = await getAllCookies(session.cdp.client)
+        if (liveCookies.length > 0 || cookies.length === 0) {
+          cookies = liveCookies
+          store.importCookies(id, liveCookies)
+          changed()
+        }
+      }
+      const text = formatCookies(cookies, format)
       if (options.saveText) await options.saveText(`cookies.${format === 'netscape' ? 'txt' : 'json'}`, text)
       return text
+    },
+    cookieRobot: async (id, input) => {
+      requireWritable()
+      const profile = store.getProfile(id)
+      if (!profile) return { ok: false, visited: [], failed: [], cookiesCollected: 0, message: 'Profile not found' }
+      if (profile.passwordSet && !store.checkPassword(id, input.password ?? '')) {
+        return { ok: false, visited: [], failed: [], cookiesCollected: 0, message: 'Profile password does not match' }
+      }
+      const existing = sessions.get(id)
+      let launchedHere = false
+      if (!existing) {
+        const started = await startProfile(id, { headless: input.headless !== false, password: input.password })
+        if (!started.ok) {
+          return { ok: false, visited: [], failed: [], cookiesCollected: 0, message: started.message ?? 'Could not start profile' }
+        }
+        launchedHere = true
+      }
+      try {
+        const active = sessions.get(id)
+        if (!active?.cdp) {
+          return { ok: false, visited: [], failed: [], cookiesCollected: 0, message: 'CDP session is not available' }
+        }
+        const { result, cookies } = await runCookieRobotOnCdp({
+          client: active.cdp.client,
+          urls: input.urls,
+          dwellMs: input.dwellMs
+        })
+        if (cookies.length > 0) {
+          store.importCookies(id, cookies)
+          changed()
+        }
+        return result
+      } finally {
+        if (launchedHere) await stopProfile(id)
+      }
     },
     saveProxy: async (input) => {
       const parsed = parseProxy(input.raw)
@@ -723,7 +795,16 @@ export function createBackend(options: {
     addExtensionStore: async (input) => {
       const storeId = chromeStoreId(input)
       if (!storeId) throw new Error('Paste a Chrome Web Store URL or a 32-character extension id')
-      const created = store.createExtension({ name: `Extension ${storeId.slice(0, 8)}`, source: 'store', storeId })
+      const destDir = join(options.userData, 'extensions', storeId)
+      const unpacked = await downloadAndUnpackStoreExtension(storeId, destDir, {
+        chromeVersion: engineReport.version ?? undefined
+      })
+      const created = store.createExtension({
+        name: unpacked.name,
+        source: 'store',
+        storeId,
+        path: unpacked.path
+      })
       changed()
       return created
     },
@@ -765,11 +846,12 @@ export function createBackend(options: {
           start: async (body) => {
             const id = String(body.uuid ?? '')
             const profile = store.getProfile(id)
-            if (profile?.protectFromApi && body.trash) return { error: 'This profile is protected from the API' }
+            if (profile?.protectFromApi) throw new ApiHttpError(403, 'This profile is protected from the API')
             const result = await startProfile(id, {
               launchAnyway: Boolean(body.launch_anyway),
               headless: Boolean(body.headless),
-              flags: Array.isArray(body.flags) ? body.flags.join(' ') : ''
+              flags: Array.isArray(body.flags) ? body.flags.join(' ') : '',
+              password: typeof body.password === 'string' ? body.password : undefined
             })
             return {
               uuid: id,
@@ -780,10 +862,14 @@ export function createBackend(options: {
             }
           },
           stop: async (body) => {
-            await stopProfile(String(body.uuid ?? ''), Boolean(body.force))
+            const id = String(body.uuid ?? '')
+            const profile = store.getProfile(id)
+            if (profile?.protectFromApi) throw new ApiHttpError(403, 'This profile is protected from the API')
+            await stopProfile(id, Boolean(body.force))
             return { ok: true }
           },
           oneTime: async (body) => {
+            requireWritable()
             const fingerprint = generateFingerprint({
               os: body.os === 'macos-arm' || body.os === 'macos-intel' ? body.os : 'windows'
             })
@@ -818,33 +904,87 @@ export function createBackend(options: {
           getProfile: (profileId) => store.getProfile(profileId),
           createProfile: async (body) => {
             requireWritable()
-            const requested = body.os === 'windows' || body.os === 'macos-arm' || body.os === 'macos-intel' ? body.os : hostFingerprintOs()
-            const fingerprint = generateFingerprint({
-              os: requested,
-              seed: typeof body.seed === 'string' ? body.seed : undefined
-            })
-            const profile = store.createProfile({
-              ...blankDraft(fingerprint),
-              name: typeof body.name === 'string' && body.name ? body.name : 'Profile'
-            })
+            const template =
+              typeof body.templateId === 'string'
+                ? store.listTemplates().find((item) => item.id === body.templateId) ?? null
+                : null
+            const requestedOs =
+              body.os === 'windows' || body.os === 'macos-arm' || body.os === 'macos-intel'
+                ? body.os
+                : template?.body.os ?? hostFingerprintOs()
+            const baseDraft = template
+              ? resolveTemplateDraft({
+                  template,
+                  proxies: store.listProxies(),
+                  name: typeof body.name === 'string' && body.name ? body.name : 'Profile'
+                })
+              : blankDraft(
+                  generateFingerprint({
+                    os: requestedOs,
+                    osVersion: typeof body.osVersion === 'string' ? body.osVersion : undefined,
+                    seed: typeof body.seed === 'string' ? body.seed : undefined
+                  })
+                )
+            const merged = applyApiProfilePatch(baseDraft, body, store)
+            const profile = store.createProfile(merged)
             changed()
             return profile
           },
           updateProfile: async (profileId, body) => {
             requireWritable()
             const current = store.getProfile(profileId)
-            if (!current) return { error: 'Profile not found' }
-            const input = draftToInput({ ...current, name: typeof body.name === 'string' ? body.name : current.name, notes: typeof body.notes === 'string' ? body.notes : current.notes })
+            if (!current) throw new ApiHttpError(404, 'Profile not found')
+            if (current.protectFromApi) throw new ApiHttpError(403, 'This profile is protected from the API')
+            if (current.passwordSet && !store.checkPassword(profileId, typeof body.password === 'string' ? body.password : '')) {
+              throw new ApiHttpError(403, 'Profile password does not match')
+            }
+            const input = applyApiProfilePatch(draftToInput(current), body, store)
             const saved = store.updateProfile(profileId, input)
             changed()
             return saved
           },
           deleteProfile: async (profileId) => {
             requireWritable()
+            const current = store.getProfile(profileId)
+            if (!current) throw new ApiHttpError(404, 'Profile not found')
+            if (current.protectFromApi) throw new ApiHttpError(403, 'This profile is protected from the API')
             if (sessions.has(profileId)) await stopProfile(profileId, true)
             store.trash([profileId])
             changed()
             return { ok: true }
+          },
+          listProxies: () => store.listProxies(),
+          createProxy: async (body) => {
+            requireWritable()
+            const raw = typeof body.raw === 'string' ? body.raw : typeof body.proxy === 'string' ? body.proxy : ''
+            if (!raw.trim()) throw new ApiHttpError(400, 'Proxy string is required')
+            const parsed = parseProxy(raw)
+            const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : `${parsed.host}:${parsed.port}`
+            const changeIpUrl = typeof body.changeIpUrl === 'string' ? body.changeIpUrl : undefined
+            const created = store.createProxy({ name, parsed, changeIpUrl })
+            changed()
+            return created
+          },
+          deleteProxy: async (proxyId) => {
+            requireWritable()
+            const existing = store.getProxy(proxyId)
+            if (!existing) throw new ApiHttpError(404, 'Proxy not found')
+            store.deleteProxies([proxyId])
+            changed()
+            return { ok: true }
+          },
+          cookieRobot: async (body) => {
+            const id = String(body.uuid ?? '')
+            const profile = store.getProfile(id)
+            if (!profile) throw new ApiHttpError(404, 'Profile not found')
+            if (profile.protectFromApi) throw new ApiHttpError(403, 'This profile is protected from the API')
+            const urls = Array.isArray(body.urls) ? body.urls.filter((u): u is string => typeof u === 'string') : []
+            return api.cookieRobot(id, {
+              urls,
+              dwellMs: typeof body.dwellMs === 'number' ? body.dwellMs : undefined,
+              headless: body.headless !== false,
+              password: typeof body.password === 'string' ? body.password : undefined
+            })
           },
           fingerprint: (id, key) => {
             const session = sessions.get(id)
@@ -943,4 +1083,71 @@ function removeProfileDir(root: string, id: string) {
 
 export async function bootBackend(backend: Backend) {
   await backend.api.updateSettings({})
+}
+
+function applyApiProfilePatch(
+  base: ProfileInput,
+  body: Record<string, unknown>,
+  store: ReturnType<typeof createStore>
+): ProfileInput {
+  let proxyId = base.proxyId
+  if (body.proxyId === null || typeof body.proxyId === 'string') {
+    proxyId = body.proxyId
+  } else if (typeof body.proxy === 'string' && body.proxy.trim()) {
+    const parsed = parseProxy(body.proxy)
+    proxyId = store.createProxy({ name: `${parsed.host}:${parsed.port}`, parsed }).id
+  }
+
+  let fingerprint: Fingerprint = base.fingerprint
+  if (body.fingerprint && typeof body.fingerprint === 'object') {
+    const patch = body.fingerprint as Partial<Fingerprint>
+    fingerprint = {
+      ...base.fingerprint,
+      ...patch,
+      screen: patch.screen ? { ...base.fingerprint.screen, ...patch.screen } : base.fingerprint.screen,
+      clientHints: patch.clientHints ? { ...base.fingerprint.clientHints, ...patch.clientHints } : base.fingerprint.clientHints
+    }
+  }
+
+  const storage: StorageToggles =
+    body.storage && typeof body.storage === 'object'
+      ? { ...base.storage, ...(body.storage as Partial<StorageToggles>) }
+      : base.storage
+
+  const bookmarks: BookmarkEntry[] = Array.isArray(body.bookmarks)
+    ? body.bookmarks.filter(
+        (item): item is BookmarkEntry =>
+          Boolean(item && typeof item === 'object' && typeof (item as BookmarkEntry).name === 'string' && typeof (item as BookmarkEntry).url === 'string')
+      )
+    : base.bookmarks
+
+  const requireProxy: ProxyRequirement =
+    body.requireProxy === 'inherit' || body.requireProxy === 'on' || body.requireProxy === 'off'
+      ? body.requireProxy
+      : base.requireProxy
+
+  return {
+    ...base,
+    name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : base.name,
+    icon: typeof body.icon === 'string' ? body.icon : base.icon,
+    iconColor: typeof body.iconColor === 'string' ? body.iconColor : base.iconColor,
+    folderId: body.folderId === null || typeof body.folderId === 'string' ? body.folderId : base.folderId,
+    notes: typeof body.notes === 'string' ? body.notes : base.notes,
+    proxyId,
+    templateId: body.templateId === null || typeof body.templateId === 'string' ? body.templateId : base.templateId,
+    tagIds: Array.isArray(body.tagIds) ? body.tagIds.filter((item): item is string => typeof item === 'string') : base.tagIds,
+    extensionIds: Array.isArray(body.extensionIds)
+      ? body.extensionIds.filter((item): item is string => typeof item === 'string')
+      : base.extensionIds,
+    startPages: Array.isArray(body.startPages)
+      ? body.startPages.filter((item): item is string => typeof item === 'string')
+      : base.startPages,
+    openCheck: typeof body.openCheck === 'boolean' ? body.openCheck : base.openCheck,
+    bookmarks,
+    storage,
+    fingerprint,
+    requireProxy,
+    protectFromApi: typeof body.protectFromApi === 'boolean' ? body.protectFromApi : base.protectFromApi,
+    launchSwitches: typeof body.launchSwitches === 'string' ? body.launchSwitches : base.launchSwitches
+  }
 }

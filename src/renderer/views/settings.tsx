@@ -9,7 +9,7 @@ export function SettingsView({ snap, onError, onNotice }: { snap: Snapshot; onEr
   const [token, setToken] = useState(snap.settings.apiToken)
   const [showToken, setShowToken] = useState(false)
   const [email, setEmail] = useState(snap.license.email ?? '')
-  const [licenseKey, setLicenseKey] = useState('')
+  const [deviceName, setDeviceName] = useState('')
   function patch(partial: Partial<Settings>) {
     setSettings({ ...settings, ...partial })
   }
@@ -63,11 +63,11 @@ export function SettingsView({ snap, onError, onNotice }: { snap: Snapshot; onEr
         <p className="help">{snap.license.message}</p>
         <p className="status"><span className={`pill ${snap.license.readonly ? 'halted' : 'live'}`}>{snap.license.state}</span> {snap.license.keyHint ?? ''}</p>
         <div className="row2">
-          <label className="field"><span>Email</span><input value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-          <label className="field"><span>License key</span><input value={licenseKey} onChange={(event) => setLicenseKey(event.target.value)} /></label>
+          <label className="field"><span>Account email</span><input type="email" value={email} placeholder="you@example.com" onChange={(event) => setEmail(event.target.value)} /></label>
+          <label className="field"><span>Device name (optional)</span><input value={deviceName} placeholder="Defaults to this computer’s hostname" onChange={(event) => setDeviceName(event.target.value)} /></label>
         </div>
         <div className="actions">
-          <button className="btn" type="button" onClick={() => void runTask(() => backend().activateLicense({ email, key: licenseKey }), { onError, onNotice }, 'License saved', 'Could not activate the license')}>Sign in</button>
+          <button className="btn" type="button" onClick={() => void runTask(async () => { const status = await backend().activateLicense({ email, deviceName: deviceName || undefined }); if (status.readonly) throw new Error(status.message) }, { onError, onNotice }, 'License activated', 'Could not activate the license')}>Sign in</button>
           <button className="btn-quiet" type="button" onClick={() => void runTask(() => backend().refreshLicense(), { onError, onNotice }, 'License refreshed', 'Could not refresh the license')}>Refresh</button>
           <a className="btn-quiet" href={snap.license.renewUrl} target="_blank" rel="noreferrer">Renew</a>
         </div>

@@ -26,6 +26,7 @@ const api: SilohausApi = {
   setPassword: call('setPassword') as SilohausApi['setPassword'],
   importCookies: call('importCookies') as SilohausApi['importCookies'],
   exportCookies: call('exportCookies') as SilohausApi['exportCookies'],
+  cookieRobot: call('cookieRobot') as SilohausApi['cookieRobot'],
   saveProxy: call('saveProxy') as SilohausApi['saveProxy'],
   importProxies: call('importProxies') as SilohausApi['importProxies'],
   deleteProxies: call('deleteProxies') as SilohausApi['deleteProxies'],

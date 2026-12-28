@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromeBookmarks } from '../../shared/bookmarks'
 import type { BookmarkEntry, StorageToggles } from '../../shared/types'
@@ -19,17 +19,48 @@ export function applyLeakPreferences(prefs: Record<string, unknown>, proxied: bo
 export function writeProfileFiles(userDataDir: string, bookmarks: BookmarkEntry[], storage: StorageToggles, proxied = false) {
   const dir = join(userDataDir, 'Default')
   mkdirSync(dir, { recursive: true })
-  const bookmarkFile = join(dir, 'Bookmarks')
-  const existing = existsSync(bookmarkFile) ? readFileSync(bookmarkFile, 'utf8') : undefined
-  writeAtomic(bookmarkFile, chromeBookmarks(bookmarks, existing))
+
+  // Bookmarks toggle: merge profile bookmarks when enabled; preserve existing browser bookmarks.
+  if (storage.bookmarks) {
+    const bookmarkFile = join(dir, 'Bookmarks')
+    const existing = existsSync(bookmarkFile) ? readFileSync(bookmarkFile, 'utf8') : undefined
+    writeAtomic(bookmarkFile, chromeBookmarks(bookmarks, existing))
+  }
+
+  // History toggle: clear persisted history when disabled.
+  if (!storage.history) {
+    rmSync(join(dir, 'History'), { force: true })
+    rmSync(join(dir, 'History-journal'), { force: true })
+  }
+
+  // LocalStorage toggle: clear persisted Local Storage when disabled.
+  if (!storage.localStorage) {
+    rmSync(join(dir, 'Local Storage'), { recursive: true, force: true })
+  }
+
+  // Service Workers toggle: clear persisted Service Worker storage when disabled.
+  if (!storage.serviceWorkers) {
+    rmSync(join(dir, 'Service Worker'), { recursive: true, force: true })
+  }
+
   const prefFile = join(dir, 'Preferences')
-  const prefs = existsSync(prefFile) ? (JSON.parse(readFileSync(prefFile, 'utf8')) as Record<string, unknown>) : {}
+  let prefs: Record<string, unknown> = {}
+  if (existsSync(prefFile)) {
+    try {
+      prefs = JSON.parse(readFileSync(prefFile, 'utf8')) as Record<string, unknown>
+    } catch {
+      prefs = {}
+    }
+  }
   const profile = (prefs.profile as Record<string, unknown> | undefined) ?? {}
   const values = (profile.default_content_setting_values as Record<string, unknown> | undefined) ?? {}
   values.cookies = storage.cookies ? 1 : 2
+  values.local_storage = storage.localStorage ? 1 : 2
   profile.default_content_setting_values = values
   profile.password_manager_enabled = storage.passwords
   prefs.profile = profile
+  prefs.credentials_enable_service = storage.passwords
+  prefs.history = { ...((prefs.history as Record<string, unknown> | undefined) ?? {}), saving_disabled: !storage.history }
   applyLeakPreferences(prefs, proxied)
   writeAtomic(prefFile, JSON.stringify(prefs))
 }
